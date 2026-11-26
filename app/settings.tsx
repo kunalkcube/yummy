@@ -12,13 +12,14 @@ import {
   STREAM_PROVIDERS,
 } from '@/constants/streamProviders';
 import { useSettings } from '@/contexts/SettingsContext';
+import { useAppUpdate } from '@/contexts/UpdateContext';
 import { useCatalog } from '@/hooks/useCatalog';
 import { isTmdbDnsAvailable } from '@/utils/tmdbDns';
+import { RELEASES_URL } from '@/utils/releases';
 import axios, { isAxiosError } from 'axios';
-import Constants from 'expo-constants';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Eye, EyeOff,
+  ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Download, Eye, EyeOff,
   Film, Info, KeyRound, ListVideo, LockKeyhole, Network, Play, Plus, Radio, ShieldCheck, Trash2, X,
 } from 'lucide-react-native';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -90,6 +91,91 @@ function SettingsButton({ label, onPress, secondary = false, disabled = false, l
   );
 }
 
+function SoftwareUpdates() {
+  const updates = useAppUpdate();
+  const { desktop, release, checkState, download, action, message } = updates;
+  const [showNotes, setShowNotes] = useState(false);
+  if (!updates.supported) return null;
+
+  const downloading = download.state === 'downloading';
+  const ready = download.state === 'ready';
+  const busy = checkState === 'checking' || action !== null;
+  const version = downloading || ready ? download.version : release?.version;
+  const percent = downloading && download.total > 0
+    ? Math.max(0, Math.min(100, Math.floor(download.bytes / download.total * 100)))
+    : null;
+  let status = 'Check for a newer version of Yummy.';
+  if (checkState === 'done') status = 'No update available for this device.';
+  if (checkState === 'manual') status = 'Install updates for this desktop build from GitHub Releases.';
+  if (checkState === 'error') status = 'Couldn’t check for updates. Try again.';
+  if (release) status = `Version ${release.version} is available.`;
+  if (download.state === 'failed') status = 'The download didn’t finish. Try again.';
+  if (downloading) status = download.waiting ? 'Waiting to resume download…' : `Downloading ${download.version}…`;
+  if (ready) status = `Version ${download.version} is ready to install.`;
+
+  const openReleases = () => {
+    void Linking.openURL(release?.url ?? RELEASES_URL).catch(() => {
+      AppAlert.alert('Couldn’t open GitHub', 'Try again when you’re connected.');
+    });
+  };
+
+  return (
+    <View style={styles.section}>
+      <View style={styles.sectionHeading}>
+        <View style={styles.headingIcon}><Download size={20} color={Colors.text} /></View>
+        <View style={styles.headingCopy}>
+          <Text style={styles.sectionTitle}>Software updates</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.description}>{message || status}</Text>
+        </View>
+      </View>
+      {percent !== null && (
+        <View style={styles.updateProgressRow}>
+          <View accessibilityRole="progressbar" accessibilityLabel="Update download"
+            accessibilityValue={{ min: 0, now: percent, max: 100 }} style={styles.updateProgress}>
+            <View style={[styles.updateProgressFill, { width: `${percent}%` }]} />
+          </View>
+          <Text style={styles.hint}>{percent}%</Text>
+        </View>
+      )}
+      <View style={styles.buttonRow}>
+        {ready ? (
+          <SettingsButton label={desktop ? 'Install and restart' : 'Install update'}
+            loading={action === 'install'} disabled={busy} onPress={() => void updates.installUpdate()} />
+        ) : downloading ? (
+          !desktop && <SettingsButton label="Cancel download" secondary
+            disabled={busy} onPress={() => void updates.cancelDownload()} />
+        ) : release ? (
+          <SettingsButton label={download.state === 'failed' ? 'Retry download' : 'Download update'}
+            loading={action === 'download'} disabled={busy} onPress={() => void updates.downloadUpdate()} />
+        ) : checkState === 'manual' ? (
+          <SettingsButton label="View releases" onPress={openReleases} />
+        ) : (
+          <SettingsButton label={checkState === 'checking' ? 'Checking…' : 'Check for updates'}
+            loading={checkState === 'checking'} disabled={busy} onPress={() => void updates.checkForUpdates(true)} />
+        )}
+        {ready && !desktop && <SettingsButton label="Remove download" secondary disabled={busy}
+          onPress={() => void updates.cancelDownload()} />}
+      </View>
+      {version === release?.version && Boolean(release?.notes) && (
+        <>
+          <TouchableOpacity style={styles.textLink} onPress={() => setShowNotes(!showNotes)}
+            accessibilityRole="button" accessibilityState={{ expanded: showNotes }}>
+            <Text style={styles.textLinkLabel}>What’s new</Text>
+            <ChevronDown size={14} color={Colors.textSecondary} />
+          </TouchableOpacity>
+          {showNotes && <Text selectable style={styles.bodyText}>{release?.notes}</Text>}
+        </>
+      )}
+      {desktop && checkState === 'error' && (
+        <TouchableOpacity style={styles.textLink} onPress={openReleases} accessibilityRole="link">
+          <Text style={styles.textLinkLabel}>View releases</Text>
+          <ArrowUpRight size={14} color={Colors.textSecondary} />
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
 export default function SettingsScreen() {
   const {
     streamUrl, tmdbApiKey, streamProvider, streamDisclaimerAccepted, catalogDomain,
@@ -103,12 +189,14 @@ export default function SettingsScreen() {
     startActivation, pollActivation, deactivate: deactivateCatalog,
   } = useCatalog();
   const router = useRouter();
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const { version } = useAppUpdate();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
   const mounted = useRef(true);
   const apiKeyEdited = useRef(false);
   const apiTestController = useRef<AbortController | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>('General');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => tab === 'about' ? 'About' : 'General');
   const [localStreamUrl, setLocalStreamUrl] = useState(streamUrl);
   const [localApiKey, setLocalApiKey] = useState(tmdbApiKey);
   const [localProvider, setLocalProvider] = useState(streamProvider);
@@ -820,9 +908,10 @@ export default function SettingsScreen() {
             <>
               <View style={styles.aboutIntro}>
                 <Text style={styles.aboutName}>Yummy</Text>
-                <Text style={styles.version}>VERSION {Constants.expoConfig?.version ?? '—'}</Text>
+                <Text style={styles.version}>VERSION {version || '—'}</Text>
                 <Text style={styles.aboutDescription}>Movies, TV, manga, and live channels.{ '\n' }One personal media space.</Text>
               </View>
+              <SoftwareUpdates />
               <View style={styles.section}>
                 <View style={styles.sectionHeading}>
                   <View style={styles.headingIcon}><ShieldCheck size={20} color={Colors.text} /></View>
@@ -940,6 +1029,9 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'center', paddingVertical: 28, paddingHorizontal: 16, borderWidth: 1, borderColor: Colors.border, borderStyle: 'dashed', borderRadius: 8, gap: 10 },
   emptyTitle: { fontSize: 13, fontFamily: Fonts.GeistMono.SemiBold, color: Colors.text, textAlign: 'center' },
   emptyDescription: { fontSize: 12, fontFamily: Fonts.GeistMono.Regular, color: Colors.textSecondary, textAlign: 'center', lineHeight: 19 },
+  updateProgressRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
+  updateProgress: { flex: 1, height: 4, borderRadius: 2, backgroundColor: Colors.border },
+  updateProgressFill: { height: 4, borderRadius: 2, backgroundColor: Colors.accent },
   aboutIntro: { paddingVertical: 12, marginBottom: 32 },
   aboutName: { fontSize: 34, fontFamily: Fonts.GeistMono.Bold, color: Colors.text },
   version: { fontSize: 10, fontFamily: Fonts.GeistMono.Medium, color: Colors.textSecondary, letterSpacing: 1.5, marginTop: 8 },

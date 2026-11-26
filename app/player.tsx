@@ -10,18 +10,29 @@ import {
   shouldAllowPlayerRequest,
 } from '@/constants/playerAdBlock';
 import { CATALOG_PROVIDER_ID, getStreamProvider } from '@/constants/streamProviders';
+import { useLibrary } from '@/contexts/LibraryContext';
 import { useSettings } from '@/contexts/SettingsContext';
+import { isDirectVideo, onlineSourceId } from '@/hooks/useOpenPlayback';
+import { usePlaybackTracking } from '@/hooks/usePlaybackTracking';
+import { playbackKey } from '@/utils/playbackLibrary';
 import { isStreamPlaybackConfigured } from '@/utils/streamPlaybackGate';
 import { DownloadCaption, downloadsAvailable } from '@/utils/downloads';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Download, X } from 'lucide-react-native';
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 
 export default function PlayerScreen() {
+  const { playbackLoaded } = useLibrary();
+  const { id, type, season, episode, provider } = useLocalSearchParams();
+  return playbackLoaded ? <OnlinePlayer key={`${type}:${id}:${season}:${episode}:${provider}`} />
+    : <View style={styles.container}><ActivityIndicator color={Colors.accent} /></View>;
+}
+
+function OnlinePlayer() {
   const params = useLocalSearchParams<{
     id: string;
     type: 'movie' | 'tv';
@@ -29,13 +40,27 @@ export default function PlayerScreen() {
     season?: string;
     episode?: string;
     posterPath?: string;
+    backdropPath?: string;
+    provider?: string;
   }>();
 
   const { id, type, title } = params;
   const season = params.season || '1';
   const episode = params.episode || '1';
 
-  const { streamUrl, streamProvider, streamDisclaimerAccepted, catalogDomain } = useSettings();
+  const { streamUrl, streamProvider: defaultProvider, streamDisclaimerAccepted, catalogDomain } = useSettings();
+  const streamProvider = params.provider === 'vidy' || params.provider === CATALOG_PROVIDER_ID
+    ? params.provider : defaultProvider;
+  const source = onlineSourceId(streamProvider, streamUrl, catalogDomain);
+  const target = useMemo(() => ({
+    id: Number(id), type, title: title || 'Unknown', posterPath: params.posterPath || null,
+    backdropPath: params.backdropPath || null, season: type === 'tv' ? Number(season) : undefined,
+    episode: type === 'tv' ? Number(episode) : undefined,
+  }), [episode, id, params.backdropPath, params.posterPath, season, title, type]);
+  const key = playbackKey(target);
+  const { progress, markWatched } = usePlaybackTracking(target, key, source);
+  const { isEpisodeWatched, isMovieWatched } = useLibrary();
+  const watched = type === 'tv' ? isEpisodeWatched(target.id, Number(season), Number(episode)) : isMovieWatched(target.id);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -95,12 +120,7 @@ export default function PlayerScreen() {
 
   // A custom URL that points straight at a media file is played with Plyr
   // instead of being treated as an embed base and having paths appended.
-  const isDirectStream = useMemo(
-    () =>
-      streamProvider === 'custom' &&
-      /\.(m3u8|mpd|mp4|m4v|webm)(?:[?#]|$)/i.test(streamUrl.trim()),
-    [streamProvider, streamUrl]
-  );
+  const isDirectStream = streamProvider === 'custom' && isDirectVideo(streamUrl);
   const offlineSource = useMemo(() => downloadSource ? {
     ...downloadSource,
     id: `${isVidy ? 'vidy' : 'catalog'}_${id}_${type}_${season}_${episode}`.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120),
@@ -180,25 +200,29 @@ export default function PlayerScreen() {
     >
       {isCatalog ? (
         <CatalogPlayer
+          key={source ?? streamProvider}
           title={title}
           type={type}
           season={season}
           episode={episode}
           baseUrl={catalogDomain}
           tmdbId={Number(id)}
+          progress={progress}
           onDownloadSource={setDownloadSource}
         />
       ) : isVidy ? (
         <VidyPlayer
+          key={source ?? streamProvider}
           title={title}
           type={type}
           season={season}
           episode={episode}
           tmdbId={Number(id)}
+          progress={progress}
           onDownloadSource={setDownloadSource}
         />
       ) : isDirectStream ? (
-        <DirectPlayer streamUrl={streamUrl.trim()} title={title} />
+        <DirectPlayer key={source ?? streamProvider} streamUrl={streamUrl.trim()} title={title} progress={progress} />
       ) : isWeb
         ? createElement('iframe', {
             src: streamLink,
@@ -227,7 +251,7 @@ export default function PlayerScreen() {
           />
         )}
 
-      {controlsVisible ? (
+      {controlsVisible || (!source && !isCatalog && !isVidy && key) ? (
         <View style={[styles.header, headerPadding]} pointerEvents="box-none">
           <TouchableOpacity
             style={styles.closeButton}
@@ -247,6 +271,12 @@ export default function PlayerScreen() {
               </Text>
             ) : null}
           </View>
+          {!source && !isCatalog && !isVidy && key && (
+            <TouchableOpacity style={styles.watchedButton} onPress={markWatched} disabled={watched}
+              accessibilityRole="button" accessibilityState={{ disabled: watched }}>
+              <Text style={styles.watchedText}>{watched ? 'Watched' : 'Mark watched'}</Text>
+            </TouchableOpacity>
+          )}
           {(isCatalog || isVidy) && downloadsAvailable && downloadSource ? (
             <TouchableOpacity style={styles.closeButton} onPress={() => setDownloadOpen(true)} activeOpacity={0.85}
               accessibilityRole="button" accessibilityLabel="Download video">
@@ -289,6 +319,8 @@ const styles = StyleSheet.create({
     zIndex: 10,
     gap: 10,
   },
+  watchedButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: Colors.surface, borderRadius: 8 },
+  watchedText: { color: Colors.text, fontFamily: Fonts.GeistMono.SemiBold, fontSize: 12 },
   revealStrip: {
     position: 'absolute',
     top: 0,

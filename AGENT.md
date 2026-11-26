@@ -62,7 +62,8 @@ Desktop (Win / Linux / macOS) uses Tauri 2 wrapping the Expo web export. Require
 | `app/downloads.tsx`, `app/download-player.tsx`, `components/DownloadSheet.tsx` | Download management, cache-only playback, and quality/audio/caption picker |
 | `hooks/useIptv.ts` | Validated M3U parsing and playlist loading |
 | `hooks/useTMDB.ts` | TMDB API client and shared media types |
-| `hooks/useVersionCheck.ts` | GitHub Release update check |
+| `hooks/useVersionCheck.ts` | Background GitHub release checks and signed desktop update flow |
+| `modules/yummy-updates/`, `utils/releases.ts` | Android APK selection, persistent system downloads, and verified install handoff |
 | `constants/` | Colors, fonts, stream providers, TMDB provider filters, IPTV types |
 | `plugins/withAndroidRelease.js` | Disposable `android/` release: signing from `credentials/android/`, ABI splits, R8, NDK pin |
 | `utils/streamPlaybackGate.ts` | Stream disclaimer + provider gate before play |
@@ -126,7 +127,7 @@ Desktop (Win / Linux / macOS) uses Tauri 2 wrapping the Expo web export. Require
   3. Ensure `android/local.properties` has `sdk.dir=…`.
   4. `npm run android:apk` → `android/app/build/outputs/apk/release/` (`yummy-v{version}-{abi}-release.apk` + universal). Prefer **arm64-v8a** for phones.
 - Never commit keystores/passwords or put them under `android/app` / `gradle.properties`.
-- Build desktop with `npm run tauri:build` (outputs under `src-tauri/target/release/bundle/`). Keep signing credentials out of git.
+- Build desktop with `npm run tauri:build` (outputs under `src-tauri/target/release/bundle/`). Signed Windows updates use `npm run tauri:build:update` and publish `latest.json` with the installer and signature. Keep signing credentials out of git.
 - There is no CI release pipeline in-repo; document or add one only when intentionally shipping signed builds.
 - Before sharing a build: confirm Settings has no shared TMDB key you care about, and run lint/typecheck.
 

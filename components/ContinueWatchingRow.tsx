@@ -53,7 +53,8 @@ export function ContinueWatchingRow({
           onLongPress={() => onOpenDetails(item)}
           delayLongPress={350}
           activeOpacity={0.9}
-          accessibilityLabel={`Resume ${item.title}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.title}. ${caption}`}
         >
           <Image source={{ uri: imageUrl }} style={styles.image} resizeMode="cover" />
           <LinearGradient
@@ -80,12 +81,11 @@ export function ContinueWatchingRow({
             <Text style={styles.cardTitle} numberOfLines={1}>
               {item.title}
             </Text>
-            {caption ? (
-              <Text style={styles.cardCaption} numberOfLines={1}>
-                {caption}
-              </Text>
-            ) : (
-              <Text style={styles.cardCaption}>Resume</Text>
+            <Text style={styles.cardCaption} numberOfLines={1}>{caption}</Text>
+            {item.checkpoint && (
+              <View style={styles.progress}>
+                <View style={[styles.progressFill, { width: `${item.checkpoint.position / item.checkpoint.duration * 100}%` }]} />
+              </View>
             )}
           </View>
         </TouchableOpacity>
@@ -188,6 +188,8 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.GeistMono.SemiBold,
     marginBottom: 2,
   },
+  progress: { height: 3, marginTop: 6, borderRadius: 2, backgroundColor: Colors.border },
+  progressFill: { height: 3, borderRadius: 2, backgroundColor: Colors.accent },
   cardCaption: {
     color: 'rgba(255,255,255,0.65)',
     fontSize: 11,

@@ -1,3 +1,5 @@
+import { useWebPlaybackAttempt } from '@/hooks/usePlaybackTracking';
+import { type PlaybackAttempt, type PlayerProgress, videoProgressScript } from '@/utils/playbackProgress';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import type { DownloadCaption } from '@/utils/downloads';
@@ -22,6 +24,7 @@ interface VidyPlayerProps {
   season?: string;
   episode?: string;
   tmdbId: number;
+  progress?: PlayerProgress;
   onDownloadSource?: (source: { url: string; captions: DownloadCaption[] } | null) => void;
 }
 
@@ -42,6 +45,7 @@ const buildVidyPlayerScript = (options: {
   season: number;
   episode: number;
   title: string;
+  attempt?: PlaybackAttempt;
 }) => {
   const config = JSON.stringify(options).replace(/</g, '\\u003c');
 
@@ -259,6 +263,7 @@ const buildVidyPlayerScript = (options: {
   video.setAttribute('crossorigin', 'anonymous');
   video.style.cssText = 'width:100%;height:100%;background:#000;';
   stage.appendChild(video);
+  ${videoProgressScript(options.attempt)}
 
   var loadScript = function (src, onload) {
     var existing = null;
@@ -665,12 +670,14 @@ export function VidyPlayer({
   episode,
   tmdbId,
   onDownloadSource,
+  progress,
 }: VidyPlayerProps) {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const isWeb = Platform.OS === 'web';
+  const { attempt, receive } = useWebPlaybackAttempt(progress, retryKey, !playerError);
 
   const seasonNumber = season ? Number(season) || 1 : 1;
   const episodeNumber = episode ? Number(episode) || 1 : 1;
@@ -683,8 +690,9 @@ export function VidyPlayer({
         season: seasonNumber,
         episode: episodeNumber,
         title,
+        attempt,
       }),
-    [tmdbId, type, seasonNumber, episodeNumber, title]
+    [attempt, tmdbId, type, seasonNumber, episodeNumber, title]
   );
 
   useEffect(() => {
@@ -701,6 +709,7 @@ export function VidyPlayer({
       try {
         if (event.nativeEvent.data.length > 200_000) return;
         const message = JSON.parse(event.nativeEvent.data) as PlayerMessage;
+        receive(message);
         if (message.type === 'downloadSource') {
           if (typeof message.url !== 'string') return;
           const captions = Array.isArray(message.captions) ? message.captions.slice(0, 25) : [];
@@ -724,7 +733,7 @@ export function VidyPlayer({
         // Ignore messages that are not ours
       }
     },
-    [onDownloadSource]
+    [onDownloadSource, receive]
   );
 
   if (isWeb) {

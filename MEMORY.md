@@ -25,7 +25,7 @@ flowchart TD
     Root --> SettingsScreen[Settings stack screen]
     Root --> MoreScreen[More hub]
     Root --> MyListScreen[My List]
-    Root --> Updates[GitHub release update alert]
+    Root --> Updates[Software updates provider]
 
     Tabs --> Home[Home]
     Tabs --> Search[Search]
@@ -96,17 +96,9 @@ Use `useSettings()` instead of direct AsyncStorage access in product features. S
 
 ### Library (watchlist / continue watching / history / episodes)
 
-`contexts/LibraryContext.tsx` stores TMDB titles in AsyncStorage:
+`contexts/LibraryContext.tsx` keeps watchlist separately in `@library_watchlist` (200 entries). `@library_playback_v1` stores Continue Watching (20 titles), history (100 titles), watched marks, and up to 200 position checkpoints. The snapshot is written in order through one queue. If no snapshot is present, read the old library keys and preserve the old rows and manual marks with no fabricated time.
 
-| Value | AsyncStorage key | Cap |
-| --- | --- | --- |
-| Watchlist | `@library_watchlist` | 200 |
-| Continue watching | `@library_continue_watching` | 20 |
-| Watch history | `@library_watch_history` | 100 (one row per title, latest play) |
-| Watched TV episodes | `@library_watched_episodes` | map of `tvId` → `["season:episode", ...]` |
-| Watched movies | `@library_watched_movies` | movie id list |
-
-Details bookmark toggles watchlist; starting playback records history, marks the TV episode watched, and (when advancing) moves continue watching to the next episode. Movies marked watched (play or tick) are removed from continue watching and kept in history only. Season lists expose per-episode checkmarks via `toggleEpisodeWatched`. Full My List lives at `/my-list`; history at `/watch-history` via `/more`. Provider chips are TMDB “browse by service” filters — distinct from Settings embed stream providers. Prefer AsyncStorage over SQLite for this scale.
+Home and Details open the player without recording watch state. The controlled video players report measured position and real end events. Embedded pages offer a manual **Mark watched** action. Each checkpoint belongs to a movie or exact episode and stores an opaque source identity and duration. Only a compatible source seeks to it. Android offline playback uses the same checkpoint flow and keeps its existing cache-only media source. Provider chips are TMDB browse filters, distinct from the playback source in Settings.
 
 ## Data and External Contracts
 
@@ -169,7 +161,9 @@ Source selection lives in `app/(tabs)/manga.tsx`. `manga-details.tsx` fetches so
 
 ### Updates
 
-`useVersionCheck()` compares GitHub Releases for `kunalkcube/yummy` with the running app version. On native it uses `expo-application`'s `nativeApplicationVersion`; on web/Tauri that API is always `null`, so it falls back to `Constants.expoConfig.version` (`app.json`). Root layout shows `UpdateAlert` when a newer release exists.
+`UpdateProvider` checks for updates without interrupting playback. Home links to **Settings > About > Software updates** when a release is available. Android uses `expo-application` for the installed version and selects an APK by ABI from the latest stable GitHub release, with a universal fallback and a required SHA-256 digest. `modules/yummy-updates/` delegates downloads to Android's DownloadManager, retains the download ID across restarts, and verifies the file digest, package identity, newer version code, and matching signer before the system installer opens.
+
+Signed Windows builds use Tauri's updater plugin and the installed desktop version from Tauri. `npm run tauri:build:update` embeds the desktop update public key and produces the NSIS installer, version-bound signature, and `latest.json` for the stable GitHub release. Ordinary desktop builds show a release link in About. Expo Go, iOS, and browser builds have no package installer in this flow. See README for the release contract.
 
 ### Alerts
 
@@ -188,7 +182,7 @@ Source selection lives in `app/(tabs)/manga.tsx`. `manga-details.tsx` fetches so
 - `VidyPlayer` — native Vidy playback (WebView at vidy.st origin + hls.js + Plyr; reverse-engineered encrypted sources API; language/quality panes; captions as data-URL tracks).
 - `DirectPlayer` — Plyr playback for Custom URLs that are themselves direct media links (`.m3u8`/`.mp4`/`.mpd`/`.webm`), via the shared `utils/plyrPlayerHtml.ts` builder (also used by `app/iptv-player.tsx`).
 - `AppAlert` — all confirmations and success/error dialogs.
-- `UpdateAlert` — GitHub release prompt (same visual language as `AppAlert`).
+- `SoftwareUpdates` in Settings — app version, update status, release notes, and install actions.
 
 Expo starter artifacts (themed components, `/modal`, `EmptyState`, debug helpers, unused font weights, `constants/theme.ts`) have been removed.
 

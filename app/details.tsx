@@ -5,7 +5,7 @@ import { DownloadSheet } from '@/components/DownloadSheet';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
-import { LibraryMediaType, getFirstUnwatchedEpisode } from '@/constants/library';
+import { LibraryMediaType, formatPlaybackPosition, getFirstUnwatchedEpisode, getNextEpisode } from '@/constants/library';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
@@ -13,6 +13,7 @@ import { useCatalog } from '@/hooks/useCatalog';
 import { CATALOG_PROVIDER_ID } from '@/constants/streamProviders';
 import { DownloadSource, downloadsAvailable } from '@/utils/downloads';
 import { CastMember, Movie, useTMDB } from '@/hooks/useTMDB';
+import { useOpenPlayback } from '@/hooks/useOpenPlayback';
 import { ensureStreamPlaybackReady } from '@/utils/streamPlaybackGate';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -55,7 +56,6 @@ export default function DetailsScreen() {
     isInWatchlist,
     toggleWatchlist,
     getContinueItem,
-    recordContinueWatching,
     isEpisodeWatched,
     getWatchedEpisodeKeys,
     toggleEpisodeWatched,
@@ -63,6 +63,7 @@ export default function DetailsScreen() {
     toggleMovieWatched,
   } = useLibrary();
   const router = useRouter();
+  const openPlayback = useOpenPlayback();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
   const isDesktop = useIsDesktop();
@@ -180,13 +181,6 @@ export default function DetailsScreen() {
 
   const handleWatchNow = (season?: number, episode?: number, offline = false) => {
     const title = details?.title || details?.name || 'Unknown';
-    const params: Record<string, string> = {
-      id: String(id),
-      type: String(type),
-      title,
-      posterPath: details?.poster_path ?? '',
-    };
-
     const playSeason =
       type === 'tv'
         ? season ?? playTarget?.season ?? continueItem?.season ?? 1
@@ -196,40 +190,17 @@ export default function DetailsScreen() {
         ? episode ?? playTarget?.episode ?? continueItem?.episode ?? 1
         : undefined;
 
-    if (type === 'tv') {
-      params.season = String(playSeason);
-      params.episode = String(playEpisode);
+    if (offline) {
+      ensureStreamPlaybackReady({
+        streamDisclaimerAccepted, streamProvider, streamUrl, catalogDomain, acceptStreamDisclaimer,
+        openSettings: () => router.push('/settings'),
+        onReady: () => void prepareOffline(title, playSeason, playEpisode),
+      });
+      return;
     }
-
-    ensureStreamPlaybackReady({
-      streamDisclaimerAccepted,
-      streamProvider,
-      streamUrl,
-      catalogDomain,
-      acceptStreamDisclaimer,
-      openSettings: () => {
-        router.push('/settings');
-      },
-      onReady: () => {
-        if (offline) { void prepareOffline(title, playSeason, playEpisode); return; }
-        if (details && Number.isFinite(numericId)) {
-          void recordContinueWatching({
-            id: numericId,
-            type: mediaType,
-            title,
-            posterPath: details.poster_path,
-            backdropPath: details.backdrop_path,
-            season: playSeason,
-            episode: playEpisode,
-            advance: type === 'tv',
-            seasons: type === 'tv' ? seasonCounts : undefined,
-          });
-        }
-        router.push({
-          pathname: '/player',
-          params,
-        });
-      },
+    void openPlayback({
+      id: numericId, type: mediaType, title, posterPath: details?.poster_path ?? null,
+      backdropPath: details?.backdrop_path ?? null, season: playSeason, episode: playEpisode,
     });
   };
 
@@ -247,7 +218,7 @@ export default function DetailsScreen() {
       backdropPath: details.backdrop_path,
       season,
       episode,
-      seasons: seasonCounts,
+      next: getNextEpisode(season, episode, seasonCounts),
     });
   };
 
@@ -509,8 +480,8 @@ export default function DetailsScreen() {
             <Play size={18} color="#000" fill="#000" />
             <Text style={styles.watchButtonText}>
               {type === 'tv' && playTarget
-                ? `${continueItem ? 'Continue' : 'Play'} S${playTarget.season} · E${playTarget.episode}`
-                : 'Watch Now'}
+                ? `${continueItem?.checkpoint ? 'Resume' : 'Play'} S${playTarget.season} · E${playTarget.episode}`
+                : continueItem?.checkpoint ? `Resume at ${formatPlaybackPosition(continueItem.checkpoint.position)}` : 'Watch Now'}
             </Text>
           </TouchableOpacity>
           {canDownload && (

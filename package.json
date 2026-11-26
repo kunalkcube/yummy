@@ -1,7 +1,7 @@
 {
   "name": "yummy",
   "main": "expo-router/entry",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Personal movie/TV show streaming app with TMDB integration",
   "license": "MIT",
   "scripts": {
@@ -14,11 +14,15 @@
     "prebuild:android": "expo prebuild --platform android --no-install",
     "android:apk": "cd android && gradlew.bat assembleRelease",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "tauri:build:update": "node scripts/build-windows-update.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "^2.2.0",
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "axios": "^1.13.4",
     "expo": "~57.0.15",
     "expo-application": "~57.0.2",
@@ -50,7 +54,7 @@
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.11.4",
+    "@tauri-apps/cli": "^2.12.6",
     "@types/react": "~19.2.4",
     "eslint": "^9.25.0",
     "eslint-config-expo": "~57.0.1",

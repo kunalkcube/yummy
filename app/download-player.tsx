@@ -1,16 +1,25 @@
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
-import { downloadsAvailable } from '@/utils/downloads';
+import type { PlaybackTarget } from '@/constants/library';
+import { useLibrary } from '@/contexts/LibraryContext';
+import { offlineSourceId } from '@/hooks/useOpenPlayback';
+import { usePlaybackTracking } from '@/hooks/usePlaybackTracking';
+import { downloadsAvailable, listDownloads } from '@/utils/downloads';
+import { playbackKey } from '@/utils/playbackLibrary';
+import { type PlaybackEvent, parsePlaybackEvent } from '@/utils/playbackProgress';
 import { requireNativeView } from 'expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { X } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ActivityIndicator, NativeSyntheticEvent, Pressable, StyleSheet, Text, TouchableOpacity, View, ViewProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface OfflineVideoProps extends ViewProps {
   downloadId: string;
+  resumePositionMs: number;
+  resumeDurationMs: number;
+  onPlaybackProgress: (event: NativeSyntheticEvent<PlaybackEvent>) => void;
   onReady: () => void;
   onPlaybackError: (event: NativeSyntheticEvent<{ message: string }>) => void;
 }
@@ -18,6 +27,34 @@ const OfflineVideo = downloadsAvailable ? requireNativeView<OfflineVideoProps>('
 
 export default function DownloadPlayerScreen() {
   const { id, title } = useLocalSearchParams<{ id: string; title: string }>();
+  const { playbackLoaded } = useLibrary();
+  const [details, setDetails] = useState<{ id: string; source: string; target: PlaybackTarget | null } | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    let current = true;
+    void listDownloads().catch(() => []).then((items) => {
+      if (!current) return;
+      const item = items.find((entry) => entry.id === id && entry.state === 'completed');
+      const target: PlaybackTarget | null = item?.tmdbId && item.mediaType ? {
+        id: item.tmdbId, type: item.mediaType, title: item.showTitle || item.title,
+        posterPath: null, backdropPath: null, season: item.season, episode: item.episode,
+      } : null;
+      setDetails({ id, source: offlineSourceId(id, item?.createdAt ?? 0), target: target && playbackKey(target) ? target : null });
+    });
+    return () => { current = false; };
+  }, [id]);
+
+  if (!playbackLoaded || (downloadsAvailable && details?.id !== id)) {
+    return <View style={styles.container}><ActivityIndicator color={Colors.accent} /></View>;
+  }
+  return <OfflinePlayer key={id} id={id} title={title} target={details?.target ?? null} source={details?.source ?? null} />;
+}
+
+function OfflinePlayer({ id, title, target, source }: { id: string; title: string; target: PlaybackTarget | null; source: string | null }) {
+  const key = target ? playbackKey(target) : source;
+  const { progress } = usePlaybackTracking(target, key, source, false);
+  const [resume] = useState(progress.getResume);
+  const token = useId();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
@@ -42,7 +79,12 @@ export default function DownloadPlayerScreen() {
 
   return (
     <View style={styles.container}>
-      {OfflineVideo && id ? <OfflineVideo style={styles.video} downloadId={id} onReady={() => setLoading(false)}
+      {OfflineVideo && id ? <OfflineVideo style={styles.video} downloadId={id}
+        resumePositionMs={(resume?.position ?? 0) * 1000} resumeDurationMs={(resume?.duration ?? 0) * 1000}
+        onPlaybackProgress={(event) => {
+          const sample = parsePlaybackEvent({ ...event.nativeEvent, token }, token);
+          if (sample) progress.onPlaybackEvent(token, sample);
+        }} onReady={() => setLoading(false)}
         onPlaybackError={(event) => { setLoading(false); setError(event.nativeEvent.message); }} /> : null}
       {(loading || error || !OfflineVideo) && (
         <View style={styles.state} pointerEvents={error || !OfflineVideo ? 'auto' : 'none'}>

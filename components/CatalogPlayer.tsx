@@ -1,3 +1,5 @@
+import { useWebPlaybackAttempt } from '@/hooks/usePlaybackTracking';
+import { type PlaybackAttempt, type PlayerProgress, videoProgressScript } from '@/utils/playbackProgress';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { CATALOG_SESSION_TTL_MS } from '@/constants/catalog';
@@ -34,6 +36,7 @@ interface CatalogPlayerProps {
    * are used to confirm the catalog search hit before playing.
    */
   tmdbId?: number;
+  progress?: PlayerProgress;
   onDownloadSource?: (source: { url: string; captions: DownloadCaption[] } | null) => void;
 }
 
@@ -72,6 +75,7 @@ const buildPlayerScript = (options: {
   playlistPath: string;
   title: string;
   tHashT: string | null;
+  attempt?: PlaybackAttempt;
 }) => {
   const serialized = JSON.stringify({
     id: options.playbackId,
@@ -311,6 +315,7 @@ const buildPlayerScript = (options: {
     video.setAttribute('crossorigin', 'anonymous');
     video.style.cssText = 'width:100%;height:100%;background:#000;';
     stage.appendChild(video);
+  ${videoProgressScript(options.attempt)}
 
     pendingCaptions = captions;
 
@@ -631,6 +636,7 @@ export function CatalogPlayer({
   baseUrl,
   tmdbId,
   onDownloadSource,
+  progress,
 }: CatalogPlayerProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -642,12 +648,15 @@ export function CatalogPlayer({
   const [resolvedLabel, setResolvedLabel] = useState('');
   /** null = nothing to compare, true = confirmed, false = checked and disagreed. */
   const [matchVerified, setMatchVerified] = useState<boolean | null>(null);
+  const [matchConfirmed, setMatchConfirmed] = useState(false);
   const [resolveState, setResolveState] = useState<'idle' | 'resolving' | 'failed'>('idle');
   const [hasLoaded, setHasLoaded] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const isWeb = Platform.OS === 'web';
+  const { attempt, receive } = useWebPlaybackAttempt(progress, retryKey, !playerError && Boolean(playbackId),
+    `${playbackId ?? ''}:${session?.setAt ?? 0}`);
 
   const seasonNumber = season ? Number(season) || 1 : 1;
   const episodeNumber = episode ? Number(episode) || 1 : 1;
@@ -655,6 +664,7 @@ export function CatalogPlayer({
   const resolveTarget = useCallback(async () => {
     if (!isActive) return;
     setResolveState('resolving');
+    setMatchConfirmed(false);
     setPlayerError(null);
     setPlaybackId(null);
     setHasLoaded(false);
@@ -714,28 +724,30 @@ export function CatalogPlayer({
   }, [resolveTarget, retryKey]);
 
   const playerScript = useMemo(() => {
-    if (!playbackId) return '';
+    if (!playbackId || (matchVerified === false && !matchConfirmed)) return '';
     return buildPlayerScript({
       playbackId,
       playlistPath,
       title,
       tHashT: session?.tHashT || null,
+      attempt,
     });
-  }, [playbackId, playlistPath, session?.tHashT, title]);
+  }, [attempt, matchConfirmed, matchVerified, playbackId, playlistPath, session?.tHashT, title]);
 
   useEffect(() => {
-    if (!playbackId || hasLoaded || playerError) return;
+    if (!playerScript || hasLoaded || playerError) return;
     const timeout = setTimeout(
       () => setPlayerError('Stream is taking too long to load.'),
       PLAYER_LOAD_TIMEOUT_MS
     );
     return () => clearTimeout(timeout);
-  }, [hasLoaded, playbackId, playerError]);
+  }, [hasLoaded, playerError, playerScript]);
 
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     try {
       if (event.nativeEvent.data.length > 100_000) return;
       const message = JSON.parse(event.nativeEvent.data) as PlayerMessage;
+      receive(message);
       if (message.type === 'downloadSource' && isDownloadUrl(message.url)) {
         const captions = Array.isArray(message.captions) ? message.captions.slice(0, 25).filter((track: DownloadCaption) =>
           track && isDownloadUrl(track.url) && typeof track.label === 'string'
@@ -759,7 +771,7 @@ export function CatalogPlayer({
     } catch {
       // Ignore malformed messages from the player page
     }
-  }, [onDownloadSource]);
+  }, [onDownloadSource, receive]);
 
   const handleShouldStartLoad = useCallback(
     (request: { url?: string }) => {
@@ -875,6 +887,18 @@ export function CatalogPlayer({
         >
           <RefreshCw size={16} color="#fff" />
           <Text style={styles.retryButtonText}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (matchVerified === false && !matchConfirmed) {
+    return (
+      <View style={styles.stateContainer}>
+        <Text style={styles.stateTitle}>This may be a different title</Text>
+        <Text style={styles.stateText}>{resolvedLabel || title}</Text>
+        <TouchableOpacity style={styles.primaryButton} onPress={() => setMatchConfirmed(true)} accessibilityRole="button">
+          <Text style={styles.primaryButtonText}>Play this match</Text>
         </TouchableOpacity>
       </View>
     );

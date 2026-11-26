@@ -1,4 +1,5 @@
 import { Colors } from '@/constants/colors';
+import { type PlaybackAttempt, videoProgressScript } from '@/utils/playbackProgress';
 
 export const PLYR_VERSION = '3.8.4';
 export const HLS_VERSION = '1.5.18';
@@ -11,7 +12,7 @@ export const HLS_VERSION = '1.5.18';
  * Posts `{ type: 'ready' | 'error' }` back through `ReactNativeWebView`
  * (native) or `window.parent` (web iframe).
  */
-export const buildPlyrPlayerHtml = (streamUrl: string, title: string) => {
+export const buildPlyrPlayerHtml = (streamUrl: string, title: string, attempt?: PlaybackAttempt) => {
   const serializedSource = JSON.stringify({ streamUrl, title }).replace(/</g, '\\u003c');
 
   return `<!doctype html>
@@ -49,9 +50,9 @@ export const buildPlyrPlayerHtml = (streamUrl: string, title: string) => {
         const isDirectFile = /\\.(mp4|m4v|webm)(?:[?#]|$)/i.test(source.streamUrl);
         const shouldTryHls = !isDash && !isDirectFile;
 
-        const post = (type) => {
+        const post = (message) => {
           try {
-            const payload = JSON.stringify({ type: type });
+            const payload = JSON.stringify(typeof message === 'string' ? { type: message } : message);
             if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
               window.ReactNativeWebView.postMessage(payload);
             } else if (window.parent && window.parent !== window) {
@@ -60,6 +61,7 @@ export const buildPlyrPlayerHtml = (streamUrl: string, title: string) => {
           } catch (_) {}
         };
 
+        ${videoProgressScript(attempt)}
         const player = new Plyr(video, {
           iconUrl: 'https://cdn.plyr.io/${PLYR_VERSION}/plyr.svg',
           loadSprite: true,

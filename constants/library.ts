@@ -1,4 +1,4 @@
-import { Movie } from '@/hooks/useTMDB';
+import type { Movie } from '@/hooks/useTMDB';
 
 export const WATCHLIST_LIMIT = 200;
 export const CONTINUE_WATCHING_LIMIT = 20;
@@ -15,7 +15,7 @@ export type WatchlistItem = {
   addedAt: number;
 };
 
-export type ContinueWatchingItem = {
+export type PlaybackTarget = {
   id: number;
   type: LibraryMediaType;
   title: string;
@@ -23,8 +23,17 @@ export type ContinueWatchingItem = {
   backdropPath: string | null;
   season?: number;
   episode?: number;
-  updatedAt: number;
 };
+
+export type PlaybackCheckpoint = { position: number; duration: number; source: string };
+export type EpisodePosition = { season: number; episode: number };
+
+export type ContinueWatchingEntry = PlaybackTarget & {
+  updatedAt: number;
+  kind?: 'resume' | 'next';
+};
+
+export type ContinueWatchingItem = ContinueWatchingEntry & { checkpoint?: PlaybackCheckpoint };
 
 export type WatchHistoryItem = {
   id: number;
@@ -82,6 +91,7 @@ export const isContinueWatchingItem = (value: unknown): value is ContinueWatchin
     (item.posterPath === null || typeof item.posterPath === 'string') &&
     (item.backdropPath === null || typeof item.backdropPath === 'string') &&
     typeof item.updatedAt === 'number' &&
+    (item.kind === undefined || item.kind === 'resume' || item.kind === 'next') &&
     (item.season === undefined || typeof item.season === 'number') &&
     (item.episode === undefined || typeof item.episode === 'number')
   );
@@ -123,11 +133,19 @@ export const toMovieFromLibrary = (
   media_type: item.type,
 });
 
-export const continueWatchingCaption = (item: ContinueWatchingItem): string | undefined => {
-  if (item.type === 'tv' && item.season != null && item.episode != null) {
-    return `Up next · S${item.season} · E${item.episode}`;
-  }
-  return undefined;
+export const formatPlaybackPosition = (seconds: number): string => {
+  const total = Math.floor(seconds);
+  const minutes = Math.floor(total / 60);
+  const remainder = String(total % 60).padStart(2, '0');
+  if (minutes < 60) return `${minutes}:${remainder}`;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${remainder}`;
+};
+
+export const continueWatchingCaption = (item: ContinueWatchingItem): string => {
+  const episode = item.type === 'tv' && item.season != null && item.episode != null
+    ? ` · S${item.season} E${item.episode}` : '';
+  if (item.checkpoint) return `Resume${episode} at ${formatPlaybackPosition(item.checkpoint.position)}`;
+  return `${item.kind === 'next' ? 'Up next' : 'Play'}${episode}`;
 };
 
 export const historyCaption = (item: WatchHistoryItem): string | undefined => {
@@ -146,7 +164,7 @@ export const getNextEpisode = (
   seasons?: SeasonEpisodeCount[]
 ): { season: number; episode: number } | null => {
   if (!seasons || seasons.length === 0) {
-    return { season, episode: episode + 1 };
+    return null;
   }
 
   const ordered = seasons

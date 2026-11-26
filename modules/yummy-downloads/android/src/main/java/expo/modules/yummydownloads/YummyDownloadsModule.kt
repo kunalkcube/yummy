@@ -44,8 +44,11 @@ class YummyDownloadsModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     View(OfflineVideoView::class) {
-      Events("onPlaybackError", "onReady")
-      Prop("downloadId") { view: OfflineVideoView, id: String -> view.load(id) }
+      Events("onPlaybackError", "onReady", "onPlaybackProgress")
+      Prop("downloadId") { view: OfflineVideoView, id: String -> view.requestedId = id }
+      Prop("resumePositionMs") { view: OfflineVideoView, value: Double -> view.resumePositionMs = value.toLong() }
+      Prop("resumeDurationMs") { view: OfflineVideoView, value: Double -> view.resumeDurationMs = value.toLong() }
+      OnViewDidUpdateProps { view: OfflineVideoView -> view.load(view.requestedId) }
       OnViewDestroys { view: OfflineVideoView -> view.release() }
     }
   }

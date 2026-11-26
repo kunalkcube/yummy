@@ -10,12 +10,13 @@ import {
 import { STREAMING_PROVIDERS } from '@/constants/providers';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useSettings } from '@/contexts/SettingsContext';
+import { useAppUpdate } from '@/contexts/UpdateContext';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
 import { Movie, useTMDB } from '@/hooks/useTMDB';
-import { ensureStreamPlaybackReady } from '@/utils/streamPlaybackGate';
+import { useOpenPlayback } from '@/hooks/useOpenPlayback';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { EllipsisVertical, Film, Play, Sparkles, Star, TrendingUp, Tv } from 'lucide-react-native';
+import { ChevronRight, Download, EllipsisVertical, Film, Play, Sparkles, Star, TrendingUp, Tv } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -38,17 +39,11 @@ export default function HomeScreen() {
     fetchTopRated,
     fetchUpcoming,
   } = useTMDB();
-  const { continueWatching, removeContinueWatching, recordContinueWatching } =
-    useLibrary();
-  const {
-    tmdbDnsEnabled,
-    streamDisclaimerAccepted,
-    streamProvider,
-    streamUrl,
-    catalogDomain,
-    acceptStreamDisclaimer,
-  } = useSettings();
+  const { continueWatching, removeContinueWatching } = useLibrary();
+  const openPlayback = useOpenPlayback();
+  const { tmdbDnsEnabled } = useSettings();
   const router = useRouter();
+  const { release, download } = useAppUpdate();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const isDesktop = useIsDesktop();
@@ -148,40 +143,10 @@ export default function HomeScreen() {
   };
 
   const handleResume = (item: ContinueWatchingItem) => {
-    const params: Record<string, string> = {
-      id: String(item.id),
-      type: item.type,
-      title: item.title,
-      posterPath: item.posterPath ?? '',
-    };
-    if (item.type === 'tv') {
-      params.season = String(item.season ?? 1);
-      params.episode = String(item.episode ?? 1);
-    }
-
-    ensureStreamPlaybackReady({
-      streamDisclaimerAccepted,
-      streamProvider,
-      streamUrl,
-      catalogDomain,
-      acceptStreamDisclaimer,
-      openSettings,
-      onReady: () => {
-        void recordContinueWatching({
-          id: item.id,
-          type: item.type,
-          title: item.title,
-          posterPath: item.posterPath,
-          backdropPath: item.backdropPath,
-          season: item.season,
-          episode: item.episode,
-          advance: false,
-        });
-        router.push({
-          pathname: '/player',
-          params,
-        });
-      },
+    void openPlayback({
+      id: item.id, type: item.type, title: item.title, posterPath: item.posterPath, backdropPath: item.backdropPath,
+      season: item.type === 'tv' ? item.season ?? 1 : undefined,
+      episode: item.type === 'tv' ? item.episode ?? 1 : undefined,
     });
   };
 
@@ -197,40 +162,9 @@ export default function HomeScreen() {
     const type = (featuredMovie.media_type ||
       (featuredMovie.title ? 'movie' : 'tv')) as 'movie' | 'tv';
     const title = featuredMovie.title || featuredMovie.name || 'Unknown';
-    const params: Record<string, string> = {
-      id: String(featuredMovie.id),
-      type,
-      title,
-      posterPath: featuredMovie.poster_path ?? '',
-    };
-    if (type === 'tv') {
-      params.season = '1';
-      params.episode = '1';
-    }
-
-    ensureStreamPlaybackReady({
-      streamDisclaimerAccepted,
-      streamProvider,
-      streamUrl,
-      catalogDomain,
-      acceptStreamDisclaimer,
-      openSettings,
-      onReady: () => {
-        void recordContinueWatching({
-          id: featuredMovie.id,
-          type,
-          title,
-          posterPath: featuredMovie.poster_path,
-          backdropPath: featuredMovie.backdrop_path,
-          season: type === 'tv' ? 1 : undefined,
-          episode: type === 'tv' ? 1 : undefined,
-          advance: type === 'tv',
-        });
-        router.push({
-          pathname: '/player',
-          params,
-        });
-      },
+    void openPlayback({
+      id: featuredMovie.id, type, title, posterPath: featuredMovie.poster_path, backdropPath: featuredMovie.backdrop_path,
+      season: type === 'tv' ? 1 : undefined, episode: type === 'tv' ? 1 : undefined,
     });
   };
 
@@ -255,10 +189,29 @@ export default function HomeScreen() {
     </View>
   );
 
+  const updateLink = (release || download.state === 'ready' || download.state === 'downloading') && (
+    <TouchableOpacity style={styles.updateLink} accessibilityRole="button" activeOpacity={0.85}
+      onPress={() => router.push({ pathname: '/settings', params: { tab: 'about' } })}>
+      <Download size={17} color={Colors.text} />
+      <Text style={styles.updateLinkText}>
+        {download.state === 'ready' ? 'Update ready to install'
+          : download.state === 'downloading' ? 'Downloading Yummy update' : 'Yummy update available'}
+      </Text>
+      <ChevronRight size={16} color={Colors.textSecondary} />
+    </TouchableOpacity>
+  );
+
+  const continueWatchingSection = continueWatching.length > 0 && (
+    <ContinueWatchingRow items={continueWatching} onResume={handleResume}
+      onRemove={(item) => void removeContinueWatching(item.id, item.type)} onOpenDetails={handleOpenContinueDetails} />
+  );
+
   if (!tmdbApiKey) {
     return (
       <ScreenContainer style={styles.container}>
         {topBar}
+        {updateLink}
+        {continueWatchingSection}
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyLabel}>YUMMY</Text>
           <Text style={styles.emptyText}>
@@ -280,6 +233,8 @@ export default function HomeScreen() {
     return (
       <ScreenContainer style={styles.container}>
         {topBar}
+        {updateLink}
+        {continueWatchingSection}
         <View style={styles.emptyContainer}>
           <ActivityIndicator size="large" color={Colors.accent} />
           <Text style={styles.loadingText}>Loading content...</Text>
@@ -361,14 +316,9 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {continueWatching.length > 0 && (
-          <ContinueWatchingRow
-            items={continueWatching}
-            onResume={handleResume}
-            onRemove={(item) => void removeContinueWatching(item.id, item.type)}
-            onOpenDetails={handleOpenContinueDetails}
-          />
-        )}
+        {updateLink}
+
+        {continueWatchingSection}
 
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionLabel}>
@@ -466,6 +416,23 @@ const styles = StyleSheet.create({
   },
   heroGradient: {
     ...StyleSheet.absoluteFill,
+  },
+  updateLink: {
+    minHeight: 44,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Colors.surface,
+    borderRadius: 8,
+  },
+  updateLinkText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: Fonts.GeistMono.SemiBold,
+    color: Colors.text,
   },
   topBar: {
     flexDirection: 'row',

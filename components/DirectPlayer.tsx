@@ -1,8 +1,10 @@
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
+import { useWebPlaybackAttempt } from '@/hooks/usePlaybackTracking';
+import type { PlayerProgress } from '@/utils/playbackProgress';
 import { buildPlyrPlayerHtml } from '@/utils/plyrPlayerHtml';
 import { AlertCircle } from 'lucide-react-native';
-import { createElement, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
@@ -26,6 +28,7 @@ const isPlayableUrl = (value: string) => {
 interface DirectPlayerProps {
   streamUrl: string;
   title: string;
+  progress?: PlayerProgress;
 }
 
 /**
@@ -33,10 +36,12 @@ interface DirectPlayerProps {
  * hls.js. Used for Custom URL sources that point at an actual stream rather
  * than an embed page.
  */
-export function DirectPlayer({ streamUrl, title }: DirectPlayerProps) {
+export function DirectPlayer({ streamUrl, title, progress }: DirectPlayerProps) {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
   const isWeb = Platform.OS === 'web';
+  const frame = useRef<HTMLIFrameElement>(null);
+  const { attempt, receive } = useWebPlaybackAttempt(progress, 0, !hasError);
 
   const playable = useMemo(() => isPlayableUrl(streamUrl), [streamUrl]);
   const origin = useMemo(() => {
@@ -47,8 +52,8 @@ export function DirectPlayer({ streamUrl, title }: DirectPlayerProps) {
     }
   }, [streamUrl]);
   const html = useMemo(
-    () => (playable ? buildPlyrPlayerHtml(streamUrl, title) : ''),
-    [playable, streamUrl, title]
+    () => (playable ? buildPlyrPlayerHtml(streamUrl, title, attempt) : ''),
+    [attempt, playable, streamUrl, title]
   );
 
   useEffect(() => {
@@ -59,7 +64,9 @@ export function DirectPlayer({ streamUrl, title }: DirectPlayerProps) {
 
   const applyMessage = useCallback((raw: string) => {
     try {
-      const message = JSON.parse(raw) as PlayerMessage;
+      const message = JSON.parse(raw) as PlayerMessage | null;
+      if (!message) return;
+      receive(message);
       if (message.type === 'ready') {
         setHasLoaded(true);
         return;
@@ -68,9 +75,9 @@ export function DirectPlayer({ streamUrl, title }: DirectPlayerProps) {
         setHasError(true);
       }
     } catch {
-      setHasError(true);
+      // Ignore unrelated messages.
     }
-  }, []);
+  }, [receive]);
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => applyMessage(event.nativeEvent.data),
@@ -80,7 +87,7 @@ export function DirectPlayer({ streamUrl, title }: DirectPlayerProps) {
   useEffect(() => {
     if (!isWeb) return;
     const onWindowMessage = (event: MessageEvent) => {
-      if (typeof event.data === 'string') applyMessage(event.data);
+      if (event.source === frame.current?.contentWindow && typeof event.data === 'string') applyMessage(event.data);
     };
     window.addEventListener('message', onWindowMessage);
     return () => window.removeEventListener('message', onWindowMessage);
@@ -102,12 +109,9 @@ export function DirectPlayer({ streamUrl, title }: DirectPlayerProps) {
   return (
     <View style={styles.container}>
       {isWeb
-        ? createElement('iframe', {
-            srcDoc: html,
-            style: { width: '100%', height: '100%', border: 'none', backgroundColor: '#000' },
-            allow: 'autoplay; fullscreen; encrypted-media',
-            allowFullScreen: true,
-          })
+        ? <iframe ref={frame} srcDoc={html}
+            style={{ width: '100%', height: '100%', border: 'none', backgroundColor: '#000' }}
+            allow="autoplay; fullscreen; encrypted-media" allowFullScreen />
         : (
           <WebView
             source={{ html, baseUrl: origin }}

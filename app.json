@@ -2,7 +2,7 @@
   "expo": {
     "name": "Yummy",
     "slug": "yummy",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "yummy",
@@ -19,7 +19,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.kunalkongkan.yummy",
-      "versionCode": 4
+      "versionCode": 5
     },
     "web": {
       "output": "static",
