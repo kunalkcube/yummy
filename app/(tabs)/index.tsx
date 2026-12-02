@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { ContinueWatchingRow } from '@/components/ContinueWatchingRow';
 import { MovieRow } from '@/components/MovieRow';
 import { ProviderChips } from '@/components/ProviderChips';
@@ -11,7 +12,7 @@ import { STREAMING_PROVIDERS } from '@/constants/providers';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useAppUpdate } from '@/contexts/UpdateContext';
-import { useIsDesktop } from '@/hooks/useIsDesktop';
+import { useBrowseWidth, useDesktopRail, useIsDesktop } from '@/hooks/useIsDesktop';
 import { Movie, useTMDB } from '@/hooks/useTMDB';
 import { useOpenPlayback } from '@/hooks/useOpenPlayback';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -47,6 +48,9 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const isDesktop = useIsDesktop();
+  const rail = useDesktopRail();
+  const browseWidth = useBrowseWidth();
+  const wideHero = rail && browseWidth >= 660;
   const heroHeight = isDesktop ? Math.min(height * 0.6, 520) : height * 0.6;
   const [selectedProvider, setSelectedProvider] = useState<number | null>(null);
   const [trending, setTrending] = useState<Movie[]>([]);
@@ -174,7 +178,7 @@ export default function HomeScreen() {
     : null;
   const heroLabel = selectedProvider ? getProviderName()?.toUpperCase() : 'TRENDING';
 
-  const topBar = (
+  const topBar = !rail && (
     <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
       <Text style={styles.topBarWordmark}>YUMMY</Text>
       <TouchableOpacity
@@ -212,19 +216,26 @@ export default function HomeScreen() {
         {topBar}
         {updateLink}
         {continueWatchingSection}
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyLabel}>YUMMY</Text>
-          <Text style={styles.emptyText}>
-            Add your TMDB API key in Settings to browse movies and TV
-          </Text>
-          <TouchableOpacity
-            style={styles.emptyCta}
-            onPress={openSettings}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.emptyCtaText}>Open Settings</Text>
-          </TouchableOpacity>
-        </View>
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.setupScroll}>
+          <View style={[styles.emptyContainer, rail && styles.setupPanel]}>
+            <Text accessibilityRole="header" style={rail ? styles.setupTitle : styles.emptyLabel}>
+              {rail ? 'Browse movies and TV' : 'YUMMY'}
+            </Text>
+            <Text style={[styles.emptyText, rail && styles.setupText]}>
+              {rail
+                ? 'Add your TMDB credential in Settings to load titles and artwork.'
+                : 'Add your TMDB API key in Settings to browse movies and TV'}
+            </Text>
+            <TouchableOpacity
+              style={styles.emptyCta}
+              onPress={openSettings}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+            >
+              <Text style={styles.emptyCtaText}>Open Settings</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </ScreenContainer>
     );
   }
@@ -249,22 +260,26 @@ export default function HomeScreen() {
         {!featuredMovie && topBar}
 
         {featuredMovie && (
-          <View style={[styles.heroSection, { height: heroHeight }]}>
+          <View style={[styles.heroSection, wideHero && styles.wideHero, { height: heroHeight }]}>
             <Image
               source={{
                 uri: featuredMovie.backdrop_path
-                  ? `https://image.tmdb.org/t/p/original${featuredMovie.backdrop_path}`
-                  : `https://image.tmdb.org/t/p/w500${featuredMovie.poster_path}`,
+                  ? tmdbArtwork('original', featuredMovie.backdrop_path)
+                  : tmdbArtwork('w500', featuredMovie.poster_path),
               }}
-              style={styles.heroImage}
+              style={[styles.heroImage, wideHero && styles.wideHeroImage]}
             />
             <LinearGradient
-              colors={['rgba(0,0,0,0.35)', 'transparent', 'rgba(0,0,0,0.55)', Colors.background]}
+              colors={wideHero
+                ? [Colors.background, 'rgba(0,0,0,0.86)', 'rgba(0,0,0,0.26)', 'transparent']
+                : ['rgba(0,0,0,0.35)', 'transparent', 'rgba(0,0,0,0.55)', Colors.background]}
+              start={wideHero ? { x: 0, y: 0.5 } : undefined}
+              end={wideHero ? { x: 1, y: 0.5 } : undefined}
               locations={[0, 0.28, 0.62, 1]}
               style={styles.heroGradient}
             />
 
-            <View style={[styles.heroTopBar, { top: insets.top + 12 }]}>
+            {!rail && <View style={[styles.heroTopBar, { top: insets.top + 12 }]}>
               <Text style={styles.wordmark}>YUMMY</Text>
               <TouchableOpacity
                 onPress={openMore}
@@ -275,11 +290,11 @@ export default function HomeScreen() {
               >
                 <EllipsisVertical size={22} color={Colors.text} />
               </TouchableOpacity>
-            </View>
+            </View>}
 
             <Animated.View
               entering={FadeInDown.duration(250)}
-              style={styles.heroContent}
+              style={[styles.heroContent, wideHero && styles.wideHeroContent]}
             >
               <View style={styles.heroMetaLine}>
                 <Text style={styles.heroMetaText}>{heroLabel}</Text>
@@ -299,9 +314,12 @@ export default function HomeScreen() {
                   </>
                 )}
               </View>
-              <Text style={styles.heroTitle} numberOfLines={2}>
+              <Text style={[styles.heroTitle, wideHero && styles.wideHeroTitle]} numberOfLines={2}>
                 {featuredMovie.title || featuredMovie.name}
               </Text>
+              {wideHero && featuredMovie.overview && (
+                <Text style={styles.heroOverview} numberOfLines={3}>{featuredMovie.overview}</Text>
+              )}
               <View style={styles.heroActions}>
                 <TouchableOpacity
                   style={styles.playButton}
@@ -434,6 +452,11 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.GeistMono.SemiBold,
     color: Colors.text,
   },
+  wideHero: { marginBottom: 20, overflow: 'hidden' },
+  wideHeroImage: { position: 'absolute', width: '78%', top: 0, right: 0 },
+  wideHeroContent: { left: 28, right: undefined, width: '49%', maxWidth: 580, bottom: 36 },
+  wideHeroTitle: { fontSize: 44, lineHeight: 50 },
+  heroOverview: { color: Colors.textSecondary, fontSize: 13, lineHeight: 21, fontFamily: Fonts.GeistMono.Regular, marginBottom: 22 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -554,6 +577,26 @@ const styles = StyleSheet.create({
     marginTop: 48,
     minHeight: 200,
   },
+  setupScroll: { flexGrow: 1, paddingBottom: 24 },
+  setupPanel: {
+    flex: 0,
+    alignItems: 'flex-start',
+    marginTop: 28,
+    marginHorizontal: 20,
+    maxWidth: 680,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 8,
+  },
+  setupTitle: {
+    fontSize: 25,
+    lineHeight: 32,
+    fontFamily: Fonts.GeistMono.Bold,
+    color: Colors.text,
+    marginBottom: 10,
+  },
+  setupText: { textAlign: 'left' },
   emptyLabel: {
     fontSize: 14,
     fontFamily: Fonts.GeistMono.Bold,

@@ -1,3 +1,4 @@
+import { DesktopLayout } from '@/components/layout/DesktopLayout';
 import { AlertProvider } from '@/components/AppAlert';
 import { WebInputReset } from '@/components/WebInputReset';
 import { LibraryProvider } from '@/contexts/LibraryContext';
@@ -43,6 +44,7 @@ export default function RootLayout() {
       <AlertProvider>
         <ThemeProvider value={DarkTheme}>
           <WebInputReset />
+          <DesktopLayout>
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="details" options={{ headerShown: false }} />
@@ -58,6 +60,7 @@ export default function RootLayout() {
             <Stack.Screen name="downloads" options={{ headerShown: false }} />
             <Stack.Screen name="download-player" options={{ headerShown: false }} />
           </Stack>
+          </DesktopLayout>
           <StatusBar style="light" />
         </ThemeProvider>
       </AlertProvider>

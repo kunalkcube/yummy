@@ -2,7 +2,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop';
 import { ReactNode } from 'react';
 import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 
-export const CONTENT_MAX_WIDTH = 896;
+export const CONTENT_MAX_WIDTH = 1520;
 
 type ScreenContainerProps = {
   children: ReactNode;

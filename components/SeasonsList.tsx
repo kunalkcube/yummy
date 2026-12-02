@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { Episode, Season, useTMDB } from '@/hooks/useTMDB';
@@ -65,7 +66,7 @@ export const SeasonsList = ({
 
   const renderEpisode = (episode: Episode, seasonNumber: number) => {
     const imageUrl = episode.still_path
-      ? `https://image.tmdb.org/t/p/w300${episode.still_path}`
+      ? tmdbArtwork('w300', episode.still_path)
       : 'https://via.placeholder.com/300x169?text=No+Image';
     const watched = isEpisodeWatched?.(seasonNumber, episode.episode_number) ?? false;
 

@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { CatalogPlayer } from '@/components/CatalogPlayer';
@@ -126,7 +127,7 @@ function OnlinePlayer() {
     id: `${isVidy ? 'vidy' : 'catalog'}_${id}_${type}_${season}_${episode}`.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120),
     title: type === 'tv' ? `${title} · S${season} E${episode}` : title,
     referer: isVidy ? 'https://www.vidy.st/' : `${catalogDomain}/`,
-    posterUrl: params.posterPath ? `https://image.tmdb.org/t/p/w342${params.posterPath}` : undefined,
+    posterUrl: params.posterPath ? tmdbArtwork('w342', params.posterPath) : undefined,
     tmdbId: Number(id),
     mediaType: type,
     showTitle: type === 'tv' ? title : undefined,

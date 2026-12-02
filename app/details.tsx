@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { HorizontalScrollRow } from '@/components/HorizontalScrollRow';
 import { SeasonsList } from '@/components/SeasonsList';
 import { AppAlert } from '@/components/AppAlert';
@@ -8,7 +9,7 @@ import { Fonts } from '@/constants/fonts';
 import { LibraryMediaType, formatPlaybackPosition, getFirstUnwatchedEpisode, getNextEpisode } from '@/constants/library';
 import { useLibrary } from '@/contexts/LibraryContext';
 import { useSettings } from '@/contexts/SettingsContext';
-import { useIsDesktop } from '@/hooks/useIsDesktop';
+import { useIsDesktop, useWideBrowseLayout } from '@/hooks/useIsDesktop';
 import { useCatalog } from '@/hooks/useCatalog';
 import { CATALOG_PROVIDER_ID } from '@/constants/streamProviders';
 import { DownloadSource, downloadsAvailable } from '@/utils/downloads';
@@ -67,6 +68,7 @@ export default function DetailsScreen() {
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
   const isDesktop = useIsDesktop();
+  const wide = useWideBrowseLayout();
   const heroHeight = isDesktop ? Math.min(height * 0.48, 480) : height * 0.48;
   const recWidth = isDesktop ? Math.max(110, Math.min(width * 0.3, 170)) : width * 0.3;
   const recHeight = recWidth * 1.55;
@@ -165,7 +167,7 @@ export default function DetailsScreen() {
         url: stream.masterUrl,
         referer: `${catalogDomain}/`,
         captions: stream.subtitles,
-        posterUrl: details.poster_path ? `https://image.tmdb.org/t/p/w342${details.poster_path}` : undefined,
+        posterUrl: details.poster_path ? tmdbArtwork('w342', details.poster_path) : undefined,
         tmdbId: numericId,
         mediaType,
         showTitle: mediaType === 'tv' ? title : undefined,
@@ -273,11 +275,11 @@ export default function DetailsScreen() {
   }
 
   const backdropUrl = details.backdrop_path
-    ? `https://image.tmdb.org/t/p/original${details.backdrop_path}`
+    ? tmdbArtwork('original', details.backdrop_path)
     : null;
 
   const posterUrl = details.poster_path
-    ? `https://image.tmdb.org/t/p/w500${details.poster_path}`
+    ? tmdbArtwork('w500', details.poster_path)
     : null;
 
   const title = details.title || details.name || 'Unknown';
@@ -306,7 +308,7 @@ export default function DetailsScreen() {
     >
       {item.profile_path ? (
         <Image
-          source={{ uri: `https://image.tmdb.org/t/p/w185${item.profile_path}` }}
+          source={{ uri: tmdbArtwork('w185', item.profile_path) }}
           style={styles.castImage}
         />
       ) : (
@@ -333,7 +335,7 @@ export default function DetailsScreen() {
       <Image
         source={{
           uri: item.poster_path
-            ? `https://image.tmdb.org/t/p/w342${item.poster_path}`
+            ? tmdbArtwork('w342', item.poster_path)
             : 'https://via.placeholder.com/342x513?text=No+Image',
         }}
         style={styles.recommendationImage}
@@ -457,7 +459,8 @@ export default function DetailsScreen() {
           </Animated.View>
         </View>
 
-        <View style={styles.content}>
+        <View style={[styles.content, wide && styles.desktopContent]}>
+          <View style={wide && styles.desktopOverview}>
           {seasonsLabel && (
             <View style={styles.seasonsHint}>
               {type === 'tv' ? (
@@ -500,6 +503,8 @@ export default function DetailsScreen() {
             </Text>
           </View>
 
+          </View>
+          <View style={wide && styles.desktopRelated}>
           {cast.length > 0 && (
             <View style={styles.section}>
               <View style={styles.sectionHeaderRow}>
@@ -587,8 +592,9 @@ export default function DetailsScreen() {
             </View>
           )}
 
-          <View style={styles.bottomSpacer} />
+          </View>
         </View>
+        <View style={styles.bottomSpacer} />
       </ScrollView>
       {downloadSource && <DownloadSheet source={downloadSource} onClose={() => setDownloadSource(null)} />}
     </ScreenContainer>
@@ -596,6 +602,9 @@ export default function DetailsScreen() {
 }
 
 const styles = StyleSheet.create({
+  desktopContent: { flexDirection: 'row', alignItems: 'flex-start', gap: 32, paddingHorizontal: 28 },
+  desktopOverview: { width: '36%', maxWidth: 440 },
+  desktopRelated: { flex: 1, minWidth: 0 },
   container: {
     flex: 1,
     backgroundColor: Colors.background,

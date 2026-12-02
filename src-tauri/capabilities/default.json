@@ -7,6 +7,12 @@
   ],
   "permissions": [
     "core:default",
+    "allow-desktop-updates-configured",
+    "allow-tmdb-request",
+    "allow-catalog-request",
+    "allow-open-catalog-activation",
+    "allow-open-catalog-player",
+    "allow-close-catalog-player",
     "updater:allow-check",
     "updater:allow-download",
     "updater:allow-install",

@@ -1,4 +1,6 @@
-import { ScreenContainer } from '@/components/layout/ScreenContainer';
+import { tmdbArtwork } from '@/utils/desktopNetwork';
+import { CONTENT_MAX_WIDTH, ScreenContainer } from '@/components/layout/ScreenContainer';
+import { useBrowseWidth, useIsDesktop } from '@/hooks/useIsDesktop';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { webInputReset } from '@/constants/inputStyles';
@@ -6,7 +8,7 @@ import { useSettings } from '@/contexts/SettingsContext';
 import { Movie, useTMDB } from '@/hooks/useTMDB';
 import { useRouter } from 'expo-router';
 import { AlertCircle, Film, Key, Search, Star, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -24,6 +26,11 @@ export default function SearchScreen() {
   const { tmdbApiKey } = useSettings();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const wide = useIsDesktop();
+  const contentWidth = Math.min(useBrowseWidth(), CONTENT_MAX_WIDTH);
+  const columns = wide ? Math.max(3, Math.min(7, Math.floor((contentWidth - 28) / 174))) : 1;
+  const tileWidth = (contentWidth - 32 - (columns - 1) * 16) / columns;
+  const searchRequest = useRef(0);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Movie[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -33,10 +40,12 @@ export default function SearchScreen() {
   };
 
   const handleSearch = async (text: string) => {
+    const request = ++searchRequest.current;
     setQuery(text);
     if (text.length > 2) {
       setIsSearching(true);
       const data = await searchContent(text);
+      if (request !== searchRequest.current) return;
       setResults(data);
       setIsSearching(false);
     } else {
@@ -46,8 +55,7 @@ export default function SearchScreen() {
   };
 
   const clearSearch = () => {
-    setQuery('');
-    setResults([]);
+    void handleSearch('');
   };
 
   const handlePress = (movie: Movie) => {
@@ -60,7 +68,7 @@ export default function SearchScreen() {
 
   const renderItem = ({ item }: { item: Movie }) => {
     const posterUrl = item.poster_path
-      ? `https://image.tmdb.org/t/p/w300${item.poster_path}`
+      ? tmdbArtwork('w300', item.poster_path)
       : 'https://via.placeholder.com/300x450?text=No+Image';
 
     const title = item.title || item.name || 'Unknown';
@@ -70,11 +78,11 @@ export default function SearchScreen() {
 
     return (
       <TouchableOpacity
-        style={styles.resultItem}
+        style={[styles.resultItem, wide && { width: tileWidth, flexDirection: 'column', gap: 10 }]}
         onPress={() => handlePress(item)}
         activeOpacity={0.85}
       >
-        <Image source={{ uri: posterUrl }} style={styles.poster} />
+        <Image source={{ uri: posterUrl }} style={[styles.poster, wide && styles.gridPoster]} />
         <View style={styles.info}>
           <View style={styles.metaLine}>
             {typeLabel && <Text style={styles.metaText}>{typeLabel.toUpperCase()}</Text>}
@@ -97,7 +105,7 @@ export default function SearchScreen() {
           <Text style={styles.title} numberOfLines={2}>
             {title}
           </Text>
-          {item.overview ? (
+          {!wide && item.overview ? (
             <Text style={styles.overview} numberOfLines={2}>
               {item.overview}
             </Text>
@@ -168,6 +176,9 @@ export default function SearchScreen() {
         </View>
       ) : (
         <FlatList
+          key={columns}
+          numColumns={columns}
+          columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
           data={results}
           keyExtractor={(item, index) =>
             `${item.media_type || 'unknown'}-${item.id}-${index}`
@@ -266,6 +277,8 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     gap: 12,
   },
+  gridRow: { gap: 16 },
+  gridPoster: { width: '100%', height: undefined, aspectRatio: 2 / 3 },
   poster: {
     width: 72,
     height: 108,

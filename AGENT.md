@@ -88,7 +88,7 @@ Desktop (Win / Linux / macOS) uses Tauri 2 wrapping the Expo web export. Require
 - Use `useTMDB()` for all TMDB calls (trending, popular, top-rated, upcoming, search, details, credits, recommendations, person, seasons). Do not reimplement bearer/API-key auth in screens.
 - Manga sources are MangaDex and AniList only (no MangaPlus).
 - IPTV playlist configuration, favorites, and recents belong in `useSettings()`. Validate M3U URLs and parsed channels before persisting or rendering them.
-- The Catalog Service is a native-only provider: the user saves their own service domain in Settings (`catalogDomain`), activation/session state lives in `useSettings()` (`catalogSession`), all API calls go through `useCatalog()`, and playback stays inside `components/CatalogPlayer.tsx` (WebView must load a real page on the user's own domain so CDN requests carry the required Referer). Do not attempt Catalog Service embeds via `constructUrl`.
+- The Catalog Service runs on mobile and Tauri desktop: the user saves their own service domain in Settings (`catalogDomain`), activation/session state lives in `useSettings()` (`catalogSession`), all API calls go through `useCatalog()`, and playback stays inside `components/CatalogPlayer.tsx` (WebView must load a real page on the user's own domain so CDN requests carry the required Referer). Tauri uses scoped Rust requests for activation and an isolated same-origin playback window. Do not attempt Catalog Service embeds via `constructUrl`.
 - Existing external calls generally handle failures by returning empty data or setting screen-local error state. Preserve that user-facing behavior when extending a screen.
 - Do not log credentials, bearer tokens, device secrets, full authorization headers, or raw sensitive API responses. Prefer silent failure / empty returns over debug logging in hooks.
 
@@ -116,7 +116,7 @@ Desktop (Win / Linux / macOS) uses Tauri 2 wrapping the Expo web export. Require
 - Expo exposes only variables prefixed `EXPO_PUBLIC_` to the app bundle. These values are public at runtime; they must not contain secrets.
 - TMDB credentials are entered in Settings and stored in AsyncStorage — not read from env by product code.
 - Stream embeds: users must accept the third-party disclaimer (`@stream_disclaimer_accepted`) before providers unlock. Defaults are empty (no silent Videasy). Play is gated in `details` / `player` via `ensureStreamPlaybackReady`.
-- Privacy: Yummy has no backend. Device-local storage only; summary in Settings → About. Optional Android TMDB DNS queries go to Cloudflare. IPTV streams and public manga APIs can change or block clients; guard parsing and preserve fallback/error UI.
+- Privacy: Yummy has no backend. Device-local storage only; summary in Settings → About. TMDB DNS queries go to Cloudflare when enabled on Android or when the desktop connection fails. IPTV streams and public manga APIs can change or block clients; guard parsing and preserve fallback/error UI.
 
 ## Release (personal APK / desktop)
 

@@ -19,6 +19,8 @@ import {
   evaluateCatalogMatch,
   rankCatalogHits,
 } from '@/utils/catalogMatch';
+import { desktopAdapter } from '@/utils/desktopNetwork';
+import { isTauri } from '@tauri-apps/api/core';
 import axios, { AxiosInstance } from 'axios';
 import { useCallback } from 'react';
 
@@ -44,6 +46,7 @@ const createClient = (baseUrl: string, cookie?: string): AxiosInstance => {
   }
   return axios.create({
     baseURL: baseUrl,
+    adapter: isTauri() ? desktopAdapter('catalog_request') : undefined,
     headers,
     timeout: 15_000,
     validateStatus: () => true,
@@ -63,7 +66,8 @@ const readSessionCookie = (setCookieHeader: unknown): string | null => {
   for (const header of cookieHeaderValues(setCookieHeader)) {
     const match = header.match(/(?:^|[;,])\s*(t_hash_t=[^;,]+)/i);
     if (match) {
-      return decodeURIComponent(match[1].replace(/^t_hash_t=/i, ''));
+      const value = match[1].replace(/^t_hash_t=/i, '').trim();
+      return isTauri() ? value : decodeURIComponent(value);
     }
   }
   return null;
@@ -213,7 +217,7 @@ export const useCatalog = () => {
   );
 
   const sessionCookie =
-    catalogSession && catalogSession.tHashT ? `t_hash_t=${catalogSession.tHashT}` : undefined;
+    catalogSession?.baseUrl === catalogDomain && catalogSession.tHashT ? `t_hash_t=${catalogSession.tHashT}` : undefined;
 
   /** Search every catalog namespace (deduplicated by title + namespace). */
   const searchAll = useCallback(
@@ -488,13 +492,13 @@ export const useCatalog = () => {
 
   /** Probe that the activated session can read protected endpoints. */
   const verifySession = useCallback(
-    async (baseUrl: string): Promise<boolean> => {
-      const client = createClient(baseUrl);
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
+    async (baseUrl: string, cookie?: string, signal?: AbortSignal): Promise<boolean> => {
+      const client = createClient(baseUrl, cookie);
+      for (let attempt = 1; attempt <= 3 && !signal?.aborted; attempt += 1) {
         try {
           // id=1 is invalid, but a verified session still answers status "y"
           // (an unverified session returns status "n" / "Invalid User").
-          const response = await client.get(CATALOG_STATUS_PATH, { params: { id: '1' } });
+          const response = await client.get(CATALOG_STATUS_PATH, { params: { id: '1' }, signal });
           if (response.data?.status === 'y') {
             return true;
           }
@@ -509,7 +513,7 @@ export const useCatalog = () => {
   );
 
   /** Step 1 of activation: get an addhash + the ad URL to open in a browser. */
-  const startActivation = useCallback(async (): Promise<{
+  const startActivation = useCallback(async (signal?: AbortSignal): Promise<{
     baseUrl: string;
     addHash: string;
     adUrl: string;
@@ -517,7 +521,7 @@ export const useCatalog = () => {
     if (!catalogDomain) return null;
 
     const client = createClient(catalogDomain);
-    const homeResponse = await client.get('/mobile/home', { params: { app: 1 } });
+    const homeResponse = await client.get('/mobile/home', { params: { app: 1 }, signal });
     const addHash = extractAddHash(String(homeResponse.data ?? ''));
     if (!addHash) return null;
 
@@ -540,30 +544,35 @@ export const useCatalog = () => {
     async (
       baseUrl: string,
       addHash: string,
-      onStatus?: (status: string) => void
+      onStatus?: (status: string) => void,
+      signal?: AbortSignal,
     ): Promise<CatalogSession | null> => {
       const client = createClient(baseUrl);
       const startedAt = Date.now();
+      let tHashT: string | null = null;
 
-      while (Date.now() - startedAt < VERIFY_TIMEOUT_MS) {
+      while (!signal?.aborted && Date.now() - startedAt < VERIFY_TIMEOUT_MS) {
         try {
           const response = await client.post(
             '/mobile/verify2.php',
             `verify=${encodeURIComponent(addHash)}`,
-            { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+            { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal }
           );
 
           const status = String(response.data?.statusup ?? '');
+          if (signal?.aborted) return null;
           onStatus?.(status);
+          tHashT = readSessionCookie(response.headers?.['set-cookie']) ?? tHashT;
 
           if (status === 'All Done') {
-            const headerValue = response.headers?.['set-cookie'];
-            const tHashT = readSessionCookie(headerValue);
 
             // Give the cookie jar a moment to ingest the response cookie, then
             // confirm the session actually unlocks protected endpoints.
             await new Promise((resolve) => setTimeout(resolve, 1_000));
-            const usable = tHashT ? true : await verifySession(baseUrl);
+            const desktop = isTauri();
+            const usable = desktop ? Boolean(tHashT && await verifySession(baseUrl, `t_hash_t=${tHashT}`, signal))
+              : Boolean(tHashT || await verifySession(baseUrl, undefined, signal));
+            if (signal?.aborted) return null;
             if (!usable) {
               onStatus?.('Activation did not unlock the catalog. Please try again.');
               return null;

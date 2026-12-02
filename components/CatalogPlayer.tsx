@@ -1,3 +1,5 @@
+import { DesktopCatalogWindow } from '@/components/DesktopCatalogWindow';
+import { isTauri } from '@tauri-apps/api/core';
 import { useWebPlaybackAttempt } from '@/hooks/usePlaybackTracking';
 import { type PlaybackAttempt, type PlayerProgress, videoProgressScript } from '@/utils/playbackProgress';
 import { Colors } from '@/constants/colors';
@@ -12,7 +14,7 @@ import { AlertCircle, KeyRound, RefreshCw } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { WebView } from 'react-native-webview';
 
 const PLAYER_LOAD_TIMEOUT_MS = 40_000;
 const PLYR_VERSION = '3.8.4';
@@ -655,6 +657,7 @@ export function CatalogPlayer({
   const [statusMessage, setStatusMessage] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const isWeb = Platform.OS === 'web';
+  const desktop = isWeb && isTauri();
   const { attempt, receive } = useWebPlaybackAttempt(progress, retryKey, !playerError && Boolean(playbackId),
     `${playbackId ?? ''}:${session?.setAt ?? 0}`);
 
@@ -743,10 +746,10 @@ export function CatalogPlayer({
     return () => clearTimeout(timeout);
   }, [hasLoaded, playerError, playerScript]);
 
-  const handleMessage = useCallback((event: WebViewMessageEvent) => {
+  const handleMessage = useCallback((raw: string) => {
     try {
-      if (event.nativeEvent.data.length > 100_000) return;
-      const message = JSON.parse(event.nativeEvent.data) as PlayerMessage;
+      if (raw.length > 100_000) return;
+      const message = JSON.parse(raw) as PlayerMessage;
       receive(message);
       if (message.type === 'downloadSource' && isDownloadUrl(message.url)) {
         const captions = Array.isArray(message.captions) ? message.captions.slice(0, 25).filter((track: DownloadCaption) =>
@@ -799,7 +802,7 @@ export function CatalogPlayer({
         </Text>
         <TouchableOpacity
           style={styles.primaryButton}
-          onPress={() => router.push('/settings')}
+          onPress={() => router.push({ pathname: '/settings', params: { tab: 'playback' } })}
           activeOpacity={0.85}
         >
           <Text style={styles.primaryButtonText}>Open Settings</Text>
@@ -819,7 +822,7 @@ export function CatalogPlayer({
         </Text>
         <TouchableOpacity
           style={styles.primaryButton}
-          onPress={() => router.push('/settings')}
+          onPress={() => router.push({ pathname: '/settings', params: { tab: 'playback' } })}
           activeOpacity={0.85}
         >
           <Text style={styles.primaryButtonText}>Open Settings</Text>
@@ -839,7 +842,7 @@ export function CatalogPlayer({
         </Text>
         <TouchableOpacity
           style={styles.primaryButton}
-          onPress={() => router.push('/settings')}
+          onPress={() => router.push({ pathname: '/settings', params: { tab: 'playback' } })}
           activeOpacity={0.85}
         >
           <Text style={styles.primaryButtonText}>Open Settings</Text>
@@ -848,14 +851,13 @@ export function CatalogPlayer({
     );
   }
 
-  if (isWeb) {
+  if (isWeb && !desktop) {
     return (
       <View style={styles.stateContainer}>
         <AlertCircle size={40} color={Colors.textSecondary} />
         <Text style={styles.stateTitle}>Native playback required</Text>
         <Text style={styles.stateText}>
-          This source needs the mobile player. Use the Android/iOS build for it and pick another
-          provider here.
+          Open Catalog Service in the Yummy desktop or mobile app.
         </Text>
       </View>
     );
@@ -926,6 +928,18 @@ export function CatalogPlayer({
     );
   }
 
+  if (desktop) {
+    return (
+      <View style={styles.stateContainer}>
+        <DesktopCatalogWindow baseUrl={apiBaseUrl} title={resolvedLabel || title} script={playerScript}
+          onMessage={handleMessage} onClose={() => router.canGoBack() ? router.back() : router.replace('/')} />
+        {!hasLoaded && <ActivityIndicator size="large" color={Colors.accent} />}
+        <Text style={styles.stateTitle}>{hasLoaded ? 'Catalog player open' : 'Opening Catalog player'}</Text>
+        <Text style={styles.stateText}>{statusMessage || resolvedLabel || title}</Text>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <WebView
@@ -944,7 +958,7 @@ export function CatalogPlayer({
         injectedJavaScriptBeforeContentLoaded={CATALOG_PLAYER_EARLY_SCRIPT}
         injectedJavaScript={playerScript}
         injectedJavaScriptForMainFrameOnly
-        onMessage={handleMessage}
+        onMessage={({ nativeEvent }) => handleMessage(nativeEvent.data)}
         onShouldStartLoadWithRequest={handleShouldStartLoad}
         onError={() => setPlayerError('The player could not be loaded.')}
         onOpenWindow={() => {

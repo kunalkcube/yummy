@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { HorizontalScrollRow } from '@/components/HorizontalScrollRow';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
@@ -31,7 +32,7 @@ export const ProviderChips = ({
       </TouchableOpacity>
 
       {providers.map((provider) => {
-        const logoUrl = `https://image.tmdb.org/t/p/original${provider.logo_path}`;
+        const logoUrl = tmdbArtwork('original', provider.logo_path);
 
         return (
           <TouchableOpacity

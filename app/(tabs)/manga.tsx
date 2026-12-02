@@ -1,3 +1,4 @@
+import { useIsDesktop } from '@/hooks/useIsDesktop';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
@@ -37,6 +38,7 @@ const SOURCES: { id: MangaSource; label: string }[] = [
 ];
 
 export default function MangaScreen() {
+  const wide = useIsDesktop();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
@@ -225,7 +227,7 @@ export default function MangaScreen() {
     return (
       <TouchableOpacity
         key={`${manga.source}-${manga.id}`}
-        style={styles.mangaRow}
+        style={[styles.mangaRow, wide && styles.wideMangaRow]}
         onPress={() => openManga(manga)}
         activeOpacity={0.85}
       >
@@ -346,7 +348,7 @@ export default function MangaScreen() {
             </TouchableOpacity>
           </View>
         ) : showingResults ? (
-          <View style={styles.list}>{results.map(renderMangaRow)}</View>
+          <View style={[styles.list, wide && styles.wideList]}>{results.map(renderMangaRow)}</View>
         ) : (
           <View style={styles.emptyContainer}>
             {searchQuery.length === 0 ? (
@@ -469,6 +471,8 @@ const styles = StyleSheet.create({
   list: {
     paddingHorizontal: 16,
   },
+  wideList: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14 },
+  wideMangaRow: { width: '48%', padding: 10, borderRadius: 8, backgroundColor: Colors.surface },
   mangaRow: {
     flexDirection: 'row',
     marginBottom: 16,
