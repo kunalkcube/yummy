@@ -1,5 +1,4 @@
 import { AppAlert } from '@/components/AppAlert';
-import { CATALOG_SESSION_TTL_MS } from '@/constants/catalog';
 import type { PlaybackTarget } from '@/constants/library';
 import { CATALOG_PROVIDER_ID } from '@/constants/streamProviders';
 import { useLibrary } from '@/contexts/LibraryContext';
@@ -25,7 +24,7 @@ export function useOpenPlayback() {
   const router = useRouter();
   const settings = useSettings();
   const { getCheckpoint } = useLibrary();
-  const { streamProvider, streamUrl, catalogDomain, catalogSession, streamDisclaimerAccepted, acceptStreamDisclaimer } = settings;
+  const { streamProvider, streamUrl, catalogDomain, streamDisclaimerAccepted, acceptStreamDisclaimer } = settings;
   const openSettings = () => router.push('/settings');
 
   return async (target: PlaybackTarget) => {
@@ -40,31 +39,19 @@ export function useOpenPlayback() {
         season: target.season?.toString(), episode: target.episode?.toString(),
       } }),
     });
-    const fallBack = () => AppAlert.alert('Saved source unavailable', 'You can start this video from the beginning with your current source.', [
-      { text: 'Cancel', style: 'cancel' }, { text: 'Playback settings', onPress: openSettings },
-      { text: 'Start from beginning', onPress: () => openOnline(streamProvider) },
-    ]);
-    if (!checkpoint || checkpoint.source === onlineSourceId(streamProvider, streamUrl, catalogDomain)) {
-      openOnline(streamProvider);
-      return;
-    }
-    if (checkpoint.source.startsWith('download:') && downloadsAvailable) {
+    if (checkpoint?.source.startsWith('download:') && downloadsAvailable) {
       const items = await listDownloads().catch(() => []);
       const download = items.find((item) => item.state === 'completed' && offlineSourceId(item.id, item.createdAt) === checkpoint.source);
       if (download) {
         router.push({ pathname: '/download-player', params: { id: download.id, title: download.title } });
         return;
       }
-    }
-    if (checkpoint.source === onlineSourceId('vidy', streamUrl, catalogDomain)) {
-      openOnline('vidy');
+      AppAlert.alert('Downloaded video unavailable', 'You can start this video from the beginning with your current source.', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Playback settings', onPress: openSettings },
+        { text: 'Start from beginning', onPress: () => openOnline(streamProvider) },
+      ]);
       return;
     }
-    if (checkpoint.source === onlineSourceId(CATALOG_PROVIDER_ID, streamUrl, catalogDomain) &&
-      catalogSession?.baseUrl === catalogDomain && Date.now() - catalogSession.setAt < CATALOG_SESSION_TTL_MS) {
-      openOnline(CATALOG_PROVIDER_ID);
-      return;
-    }
-    fallBack();
+    openOnline(streamProvider);
   };
 }

@@ -11,6 +11,13 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 const PLAYER_LOAD_TIMEOUT_MS = 40_000;
 const PLYR_VERSION = '3.8.4';
 const HLS_VERSION = '1.5.18';
+/**
+ * Lightweight real document on the Vidy origin (106 bytes, zero subresources).
+ * Avoids loading the full homepage — whose embedded TMDB posters can stall
+ * WebView onPageFinished indefinitely — while preserving the real
+ * https://www.vidy.st/ origin and Referer required by the API and stream CDNs.
+ */
+const VIDY_ORIGIN_URL = 'https://www.vidy.st/robots.txt';
 
 type PlayerMessage =
   | { type: 'ready' }
@@ -28,10 +35,6 @@ interface VidyPlayerProps {
   onDownloadSource?: (source: { url: string; captions: DownloadCaption[] } | null) => void;
 }
 
-/**
- * Loads a real page on the Vidy origin so every subresource request (the
- * decrypt API and the stream CDN) carries the Referer those hosts require.
- */
 const VIDY_EARLY_SCRIPT = `
 (function () {
   try { window.open = function () { return null; }; } catch (_) {}
@@ -67,7 +70,22 @@ const buildVidyPlayerScript = (options: {
   var fail = function (message) { post({ type: 'error', message: message }); };
   var status = function (message) { post({ type: 'status', message: message }); };
 
-  try { document.body.innerHTML = ''; } catch (_) {}
+  var head = document.head || document.documentElement;
+  try {
+    if (!document.querySelector('meta[name="viewport"]')) {
+      var vp = document.createElement('meta');
+      vp.name = 'viewport';
+      vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+      head.appendChild(vp);
+    }
+    if (!document.querySelector('meta[name="referrer"]')) {
+      var ref = document.createElement('meta');
+      ref.name = 'referrer';
+      ref.content = 'origin';
+      head.appendChild(ref);
+    }
+    if (document.body) document.body.innerHTML = '';
+  } catch (_) {}
 
   // ---------------------------------------------------------------------------
   // Vidy source protocol (ported verbatim from the site's bundle).
@@ -169,6 +187,17 @@ const buildVidyPlayerScript = (options: {
 
   var API = 'https://api.wecollege.net';
 
+  var fetchTimed = function (url, opts, timeoutMs) {
+    var options = Object.assign({ cache: 'no-store' }, opts || {});
+    if (typeof AbortController === 'undefined' || !timeoutMs) {
+      return fetch(url, options);
+    }
+    var controller = new AbortController();
+    options.signal = controller.signal;
+    var timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+    return fetch(url, options).finally(function () { clearTimeout(timer); });
+  };
+
   // Vidy exposes one stream per server; those servers map to audio languages.
   var LANGUAGE_GROUPS = [
     { key: 'original', label: 'Original', servers: ['miami','boise','nashville','chicago','vegas','reno','oakland','seattle','phoenix','atlanta','portland','austin','dallas'] },
@@ -179,7 +208,7 @@ const buildVidyPlayerScript = (options: {
   ];
 
   var getSeed = function (mediaId) {
-    return fetch(API + '/seed?mediaId=' + encodeURIComponent(mediaId), { cache: 'no-store' })
+    return fetchTimed(API + '/seed?mediaId=' + encodeURIComponent(mediaId), null, 10000)
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (!j || !j.seed) throw new Error('no seed');
@@ -191,7 +220,7 @@ const buildVidyPlayerScript = (options: {
     var query = new URLSearchParams(params);
     query.set('enc', '2');
     query.set('seed', seed);
-    return fetch(API + '/' + server + '/sources?' + query.toString(), { cache: 'no-store' })
+    return fetchTimed(API + '/' + server + '/sources?' + query.toString(), null, 12000)
       .then(function (r) { return r.text(); })
       .then(function (cipher) { return JSON.parse(decrypt(cipher, seed, params.tmdbId)); })
       .then(function (data) {
@@ -224,7 +253,7 @@ const buildVidyPlayerScript = (options: {
   var plyrCss = document.createElement('link');
   plyrCss.rel = 'stylesheet';
   plyrCss.href = 'https://cdn.plyr.io/${PLYR_VERSION}/plyr.css';
-  document.head.appendChild(plyrCss);
+  head.appendChild(plyrCss);
 
   var style = document.createElement('style');
   style.textContent = [
@@ -251,7 +280,7 @@ const buildVidyPlayerScript = (options: {
     '.plyr__menu__container [role=menu] { overscroll-behavior: contain; min-width: 190px; }',
     '.plyr__menu__container .plyr__control { padding: 10px 14px; }'
   ].join('\\n');
-  document.head.appendChild(style);
+  head.appendChild(style);
 
   var stage = document.createElement('div');
   stage.id = 'yummy-stage';
@@ -265,7 +294,7 @@ const buildVidyPlayerScript = (options: {
   stage.appendChild(video);
   ${videoProgressScript(options.attempt)}
 
-  var loadScript = function (src, onload) {
+  var loadScript = function (src, onload, onerror) {
     var existing = null;
     Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) {
       if (s.src === src) existing = s;
@@ -274,8 +303,14 @@ const buildVidyPlayerScript = (options: {
     var s = document.createElement('script');
     s.src = src;
     s.onload = function () { s.setAttribute('data-ym-loaded', '1'); onload(); };
-    s.onerror = function () { fail('Could not load the video engine.'); };
-    document.head.appendChild(s);
+    s.onerror = onerror || function () { fail('Could not load the video engine.'); };
+    head.appendChild(s);
+  };
+
+  var loadScriptPromise = function (src) {
+    return new Promise(function (resolve, reject) {
+      loadScript(src, resolve, function () { reject(new Error('engine')); });
+    });
   };
 
   var toVttDataUrl = function (vtt) {
@@ -315,7 +350,9 @@ const buildVidyPlayerScript = (options: {
     result: null,
     sourceList: [],
     sourceIndex: 0,
-    pendingTracks: [],
+    captions: [],
+    captionsAttached: false,
+    manifestReady: false,
     plyr: null,
     hls: null,
     // Monotonic token: async continuations compare it and bail when a newer
@@ -343,21 +380,23 @@ const buildVidyPlayerScript = (options: {
     });
   };
 
-  getSeed(config.tmdbId)
-    .then(function (seed) {
-      state.seed = seed;
-      // Try the original-language server group first.
-      return tryServers(LANGUAGE_GROUPS[0].servers);
-    })
+  // Load the player scripts in parallel with stream discovery so startup does
+  // not pay sequential network round-trips.
+  var engineReady = Promise.all([
+    loadScriptPromise('https://cdn.jsdelivr.net/npm/hls.js@${HLS_VERSION}'),
+    loadScriptPromise('https://cdn.plyr.io/${PLYR_VERSION}/plyr.polyfilled.js')
+  ]);
+
+  tryServers(LANGUAGE_GROUPS[0].servers)
     .then(function (result) {
       if (!result) { fail('This title is not available on any Vidy server.'); return; }
       state.langKey = 'original';
       status('Loading player...');
-      loadScript('https://cdn.jsdelivr.net/npm/hls.js@${HLS_VERSION}', function () {
-        loadScript('https://cdn.plyr.io/${PLYR_VERSION}/plyr.polyfilled.js', function () {
-          initPlayer();
-          loadResult(result);
-        });
+      return engineReady.then(function () {
+        initPlayer();
+        loadResult(result);
+      }, function () {
+        fail('Could not load the video engine.');
       });
     })
     .catch(function () { fail('This title is not available on any Vidy server.'); });
@@ -369,25 +408,33 @@ const buildVidyPlayerScript = (options: {
     var selected = subtitles.filter(function (sub) { return sub && sub.url; }).slice(0, 25);
     return Promise.all(selected.map(function (sub) {
       var url = sub.url;
-      return fetch(url, { cache: 'no-store' })
-        .then(function (r) { return r.text(); })
+      return fetchTimed(url, null, 6000)
+        .then(function (r) { return r.ok ? r.text() : ''; })
         .then(function (text) {
+          if (!text) return null;
           var isSrt = String(sub.type || '').toLowerCase() === 'srt' || /\\.srt(\\?|$)/i.test(url);
           var vtt = isSrt ? srtToVtt(text) : text;
-          var track = document.createElement('track');
-          track.kind = 'subtitles';
-          track.label = sub.language || sub.lang || 'Subtitles';
-          track.srclang = (sub.lang || 'und').toLowerCase().slice(0, 8);
-          track.src = toVttDataUrl(vtt);
-          return track;
+          return {
+            label: sub.language || sub.lang || 'Subtitles',
+            srclang: (sub.lang || 'und').toLowerCase().slice(0, 8),
+            src: toVttDataUrl(vtt)
+          };
         })
         .catch(function () { return null; });
-    })).then(function (tracks) { return tracks.filter(Boolean); });
+    })).then(function (items) { return items.filter(Boolean); });
   };
 
   var attachCaptions = function () {
-    state.pendingTracks.forEach(function (track) { video.appendChild(track); });
-    state.pendingTracks = [];
+    if (!state.manifestReady || state.captionsAttached || !state.captions.length) return;
+    state.captionsAttached = true;
+    state.captions.forEach(function (item) {
+      var track = document.createElement('track');
+      track.kind = 'subtitles';
+      track.label = item.label;
+      track.srclang = item.srclang;
+      track.src = item.src;
+      video.appendChild(track);
+    });
   };
 
   var reportDownloadSource = function (result) {
@@ -408,7 +455,7 @@ const buildVidyPlayerScript = (options: {
     // Prefer the sibling multivariant playlist so the download sheet can offer
     // every resolution; fall back to the single reported source when absent.
     var masterUrl = best.url.replace(/\\/[^/]+$/, '/master.m3u8');
-    fetch(masterUrl, { cache: 'no-store' })
+    fetchTimed(masterUrl, null, 6000)
       .then(function (r) { return r.ok ? r.text() : ''; })
       .then(function (text) {
         var url = text.indexOf('#EXT-X-STREAM-INF') !== -1 ? masterUrl : best.url;
@@ -421,6 +468,8 @@ const buildVidyPlayerScript = (options: {
     var token = ++state.switchToken;
     var at = typeof resumeAt === 'number' ? resumeAt : 0;
     state.result = result;
+    state.captions = [];
+    state.captionsAttached = false;
     state.sourceList = result.sources
       .filter(function (s) { return s && s.url; })
       .slice()
@@ -429,28 +478,39 @@ const buildVidyPlayerScript = (options: {
     if (!state.sourceList.length) { fail('No playable stream found.'); return; }
 
     reportDownloadSource(result);
-    fetchCaptions(result.subtitles || []).then(function (tracks) {
+    // Start video playback immediately; fetch captions in parallel with a
+    // bounded timeout so a slow subtitle host never delays playback startup.
+    loadStream(state.sourceList[0].url, at, token);
+    fetchCaptions(result.subtitles || []).then(function (captions) {
       if (token !== state.switchToken) return; // superseded mid-flight
-      state.pendingTracks = tracks;
-      loadStream(state.sourceList[0].url, at);
+      state.captions = captions;
+      attachCaptions();
     });
   };
 
-  var loadStream = function (url, resumeAt) {
+  var loadStream = function (url, resumeAt, token) {
     var at = typeof resumeAt === 'number' ? resumeAt : 0;
     var wasPlaying = !video.paused && !video.ended && video.readyState > 0;
+    var activeToken = typeof token === 'number' ? token : state.switchToken;
 
     if (state.hls) { try { state.hls.destroy(); } catch (_) {} state.hls = null; }
     // Previous captions belong to the previous source; drop them so a
     // language switch can never show two languages' cues at once.
     Array.prototype.slice.call(video.querySelectorAll('track')).forEach(function (t) { t.remove(); });
-    state.pendingTracks = [];
+    state.manifestReady = false;
+    state.captionsAttached = false;
 
     if (window.Hls && window.Hls.isSupported()) {
-      state.hls = new window.Hls({ enableWorker: true, backBufferLength: 90 });
+      state.hls = new window.Hls({
+        enableWorker: true,
+        backBufferLength: 90,
+        renderTextTracksNatively: false
+      });
       state.hls.loadSource(url);
       state.hls.attachMedia(video);
       state.hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
+        if (activeToken !== state.switchToken) return;
+        state.manifestReady = true;
         attachCaptions();
         buildQualityPane();
         if (at > 0) { try { video.currentTime = at; } catch (_) {} }
@@ -470,6 +530,8 @@ const buildVidyPlayerScript = (options: {
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
       video.addEventListener('loadedmetadata', function () {
+        if (activeToken !== state.switchToken) return;
+        state.manifestReady = true;
         attachCaptions();
         if (!hasStarted) markStarted();
         else if (wasPlaying) video.play().catch(function () {});
@@ -483,7 +545,7 @@ const buildVidyPlayerScript = (options: {
   var switchSource = function (index) {
     if (index < 0 || index >= state.sourceList.length) return;
     state.sourceIndex = index;
-    loadStream(state.sourceList[index].url, video.currentTime || 0);
+    loadStream(state.sourceList[index].url, video.currentTime || 0, state.switchToken);
     if (qualityPane) {
       Array.prototype.forEach.call(qualityPane.list.children, function (c, i) {
         c.setAttribute('aria-checked', i === index ? 'true' : 'false');
@@ -535,11 +597,6 @@ const buildVidyPlayerScript = (options: {
         fullscreen: { enabled: true, fallback: true, iosNative: false }
       });
     } catch (_) { state.plyr = null; }
-
-    video.addEventListener('loadeddata', function () {
-      if (!hasStarted) return;
-      return;
-    });
   };
 
   var hasStarted = false;
@@ -698,11 +755,14 @@ export function VidyPlayer({
   useEffect(() => {
     if (hasLoaded || playerError) return;
     const timeout = setTimeout(
-      () => setPlayerError('Stream is taking too long to load.'),
+      () => {
+        onDownloadSource?.(null);
+        setPlayerError('Stream is taking too long to load.');
+      },
       PLAYER_LOAD_TIMEOUT_MS
     );
     return () => clearTimeout(timeout);
-  }, [hasLoaded, playerError, retryKey]);
+  }, [hasLoaded, onDownloadSource, playerError, retryKey]);
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
@@ -727,6 +787,7 @@ export function VidyPlayer({
           return;
         }
         if (message.type === 'error') {
+          onDownloadSource?.(null);
           setPlayerError(message.message || 'Stream failed to play.');
         }
       } catch {
@@ -758,6 +819,7 @@ export function VidyPlayer({
         <TouchableOpacity
           style={styles.retryButton}
           onPress={() => {
+            onDownloadSource?.(null);
             setHasLoaded(false);
             setPlayerError(null);
             setRetryKey((value) => value + 1);
@@ -775,7 +837,7 @@ export function VidyPlayer({
     <View style={styles.container}>
       <WebView
         key={retryKey}
-        source={{ uri: 'https://www.vidy.st/' }}
+        source={{ uri: VIDY_ORIGIN_URL }}
         style={styles.webview}
         originWhitelist={['https://*', 'about:*', 'blob:*', 'data:*']}
         javaScriptEnabled
@@ -787,7 +849,10 @@ export function VidyPlayer({
         injectedJavaScript={playerScript}
         injectedJavaScriptForMainFrameOnly
         onMessage={handleMessage}
-        onError={() => setPlayerError('The player could not be loaded.')}
+        onError={() => {
+          onDownloadSource?.(null);
+          setPlayerError('The player could not be loaded.');
+        }}
         onOpenWindow={() => {
           // Player pop-ups — discard
         }}

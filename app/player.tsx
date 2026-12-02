@@ -49,9 +49,7 @@ function OnlinePlayer() {
   const season = params.season || '1';
   const episode = params.episode || '1';
 
-  const { streamUrl, streamProvider: defaultProvider, streamDisclaimerAccepted, catalogDomain } = useSettings();
-  const streamProvider = params.provider === 'vidy' || params.provider === CATALOG_PROVIDER_ID
-    ? params.provider : defaultProvider;
+  const { streamUrl, streamProvider, streamDisclaimerAccepted, catalogDomain } = useSettings();
   const source = onlineSourceId(streamProvider, streamUrl, catalogDomain);
   const target = useMemo(() => ({
     id: Number(id), type, title: title || 'Unknown', posterPath: params.posterPath || null,

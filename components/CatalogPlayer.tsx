@@ -66,11 +66,11 @@ true;
 `;
 
 /**
- * Injected into a real page on the user's own service domain (so the document
- * origin — and therefore the Referer header the CDNs require — is correct).
- * Replaces the page with a Plyr + hls.js player that resolves the tokenized
- * playlist same-origin and exposes audio-track, caption, and quality menus when
- * the stream provides them.
+ * Injected into a lightweight real page on the user's own service domain (so
+ * the document origin — and therefore the Referer header the CDNs require — is
+ * correct without stalling on heavy homepage assets). Replaces the page with a
+ * Plyr + hls.js player that resolves the tokenized playlist same-origin and
+ * exposes audio-track, caption, and quality menus when the stream provides them.
  */
 const buildPlayerScript = (options: {
   playbackId: string;
@@ -110,9 +110,24 @@ const buildPlayerScript = (options: {
     post({ type: 'status', message: message });
   };
 
+  var head = document.head || document.documentElement;
   try {
-    document.body.removeAttribute('data-addhash');
-    document.body.innerHTML = '';
+    if (!document.querySelector('meta[name="viewport"]')) {
+      var vp = document.createElement('meta');
+      vp.name = 'viewport';
+      vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+      head.appendChild(vp);
+    }
+    if (!document.querySelector('meta[name="referrer"]')) {
+      var ref = document.createElement('meta');
+      ref.name = 'referrer';
+      ref.content = 'origin';
+      head.appendChild(ref);
+    }
+    if (document.body) {
+      document.body.removeAttribute('data-addhash');
+      document.body.innerHTML = '';
+    }
   } catch (_) {}
 
   if (config.tHashT) {
@@ -126,7 +141,7 @@ const buildPlayerScript = (options: {
   var plyrCss = document.createElement('link');
   plyrCss.rel = 'stylesheet';
   plyrCss.href = 'https://cdn.plyr.io/${PLYR_VERSION}/plyr.css';
-  document.head.appendChild(plyrCss);
+  head.appendChild(plyrCss);
 
   var style = document.createElement('style');
   style.textContent = [
@@ -159,13 +174,24 @@ const buildPlayerScript = (options: {
     '.plyr__menu__container > div { max-height: calc(100vh - 180px) !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; }',
     '.plyr__menu__container [role=menu] { overscroll-behavior: contain; }'
   ].join('\\n');
-  document.head.appendChild(style);
+  head.appendChild(style);
 
   var stage = document.createElement('div');
   stage.id = 'yummy-stage';
   document.body.appendChild(stage);
 
   // ---------- helpers ----------
+  var fetchTimed = function (url, opts, timeoutMs) {
+    var options = Object.assign({}, opts || {});
+    if (typeof AbortController === 'undefined' || !timeoutMs) {
+      return fetch(url, options);
+    }
+    var controller = new AbortController();
+    options.signal = controller.signal;
+    var timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+    return fetch(url, options).finally(function () { clearTimeout(timer); });
+  };
+
   var loadScript = function (src, onload, onerror) {
     var existing = null;
     document.querySelectorAll('script[src]').forEach(function (s) {
@@ -176,7 +202,13 @@ const buildPlayerScript = (options: {
     s.src = src;
     s.onload = function () { s.setAttribute('data-ym-loaded', '1'); onload(); };
     s.onerror = onerror || function () { fail('Could not load the video engine.'); };
-    document.head.appendChild(s);
+    head.appendChild(s);
+  };
+
+  var loadScriptPromise = function (src) {
+    return new Promise(function (resolve, reject) {
+      loadScript(src, resolve, function () { reject(new Error('engine')); });
+    });
   };
 
   var serializeVtt = function (srt) {
@@ -212,10 +244,16 @@ const buildPlayerScript = (options: {
   // ---------- main flow ----------
   status('Resolving stream...');
 
-  fetch(config.playlistPath + '?id=' + encodeURIComponent(config.id), {
+  // Preload hls.js and Plyr in parallel with the playlist request.
+  var engineReady = Promise.all([
+    loadScriptPromise('https://cdn.jsdelivr.net/npm/hls.js@${HLS_VERSION}'),
+    loadScriptPromise('https://cdn.plyr.io/${PLYR_VERSION}/plyr.polyfilled.js'),
+  ]);
+
+  fetchTimed(config.playlistPath + '?id=' + encodeURIComponent(config.id), {
     credentials: 'include',
     cache: 'no-store',
-  })
+  }, 15000)
     .then(function (response) { return response.json(); })
     .then(function (data) {
       var entry = Array.isArray(data) ? data[0] : null;
@@ -257,6 +295,28 @@ const buildPlayerScript = (options: {
     });
 
   // ---------- player build ----------
+  // Attaching a media source (hls.js MSE or a direct src) resets the video
+  // element and wipes already-parsed track cues, and tracks never re-parse —
+  // so caption <track> elements must be appended AFTER the source is live.
+  var pendingCaptions = null;
+  var captionsAttached = false;
+  var manifestReady = false;
+  var videoEl = null;
+
+  var attachCaptions = function () {
+    if (!videoEl || !manifestReady || captionsAttached || !pendingCaptions || !pendingCaptions.length) return;
+    captionsAttached = true;
+    pendingCaptions.forEach(function (caption, index) {
+      var track = document.createElement('track');
+      track.kind = 'subtitles';
+      track.label = caption.label;
+      track.srclang = index === 0 ? 'en' : 'und';
+      track.default = index === 0;
+      track.src = toVttDataUrl(caption.vtt);
+      videoEl.appendChild(track);
+    });
+  };
+
   var preparePlayer = function (masterUrl, captionTracks) {
     status('Loading player...');
 
@@ -274,13 +334,17 @@ const buildPlayerScript = (options: {
       return { url: new URL(track.file, location.origin).href, label: track.label || 'Subtitles', language: track.language || 'und' };
     }) });
 
-    // Pre-load captions so they are ready to attach once playback starts.
+    // Start video playback immediately; fetch captions in parallel with a
+    // per-track timeout so slow subtitle hosts never block playback startup.
+    buildVideo(masterUrl);
+
     Promise.all(
       unique.map(function (track) {
         var url = track.file.indexOf('http') === 0 ? track.file : 'https:' + track.file;
-        return fetch(url)
-          .then(function (response) { return response.text(); })
+        return fetchTimed(url, null, 6000)
+          .then(function (response) { return response.ok ? response.text() : ''; })
           .then(function (srt) {
+            if (!srt) return null;
             return {
               label: (track.label || 'Subtitles').replace(/\\s+/g, ' ').trim(),
               vtt: serializeVtt(srt),
@@ -289,40 +353,25 @@ const buildPlayerScript = (options: {
           .catch(function () { return null; });
       })
     ).then(function (converted) {
-      buildVideo(masterUrl, converted.filter(Boolean));
+      pendingCaptions = converted.filter(Boolean);
+      attachCaptions();
     });
   };
 
-  // Attaching a media source (hls.js MSE or a direct src) resets the video
-  // element and wipes already-parsed track cues, and tracks never re-parse —
-  // so caption <track> elements must be appended AFTER the source is live.
-  var pendingCaptions = [];
-  var attachCaptions = function (video) {
-    pendingCaptions.forEach(function (caption, index) {
-      var track = document.createElement('track');
-      track.kind = 'subtitles';
-      track.label = caption.label;
-      track.srclang = index === 0 ? 'en' : 'und';
-      track.default = index === 0;
-      track.src = toVttDataUrl(caption.vtt);
-      video.appendChild(track);
-    });
-    pendingCaptions = [];
-  };
-
-  var buildVideo = function (masterUrl, captions) {
+  var buildVideo = function (masterUrl) {
     var video = document.createElement('video');
     video.id = 'yummy-nm-player';
     video.playsInline = true;
     video.setAttribute('crossorigin', 'anonymous');
     video.style.cssText = 'width:100%;height:100%;background:#000;';
     stage.appendChild(video);
+    videoEl = video;
   ${videoProgressScript(options.attempt)}
 
-    pendingCaptions = captions;
-
-    loadScript('https://cdn.jsdelivr.net/npm/hls.js@${HLS_VERSION}', function () {
+    engineReady.then(function () {
       initWithHls(masterUrl);
+    }, function () {
+      fail('Could not load the video engine.');
     });
   };
 
@@ -546,84 +595,84 @@ const buildPlayerScript = (options: {
       return;
     }
 
-    loadScript('https://cdn.plyr.io/${PLYR_VERSION}/plyr.polyfilled.js', function () {
-      try {
-        plyrPlayer = new Plyr(video, {
-          iconUrl: 'https://cdn.plyr.io/${PLYR_VERSION}/plyr.svg',
-          loadSprite: true,
-          title: config.title || '',
-          captions: { active: false, update: true },
-          settings: ['captions', 'speed', 'loop'],
-          controls: [
-            'play-large', 'restart', 'rewind', 'play', 'fast-forward',
-            'progress', 'current-time', 'duration', 'mute', 'volume',
-            'captions', 'settings', 'pip', 'airplay', 'fullscreen'
-          ],
-          fullscreen: { enabled: true, fallback: true, iosNative: false },
-        });
-      } catch (_) {
-        plyrPlayer = null;
-      }
+    try {
+      plyrPlayer = new Plyr(video, {
+        iconUrl: 'https://cdn.plyr.io/${PLYR_VERSION}/plyr.svg',
+        loadSprite: true,
+        title: config.title || '',
+        captions: { active: false, update: true },
+        settings: ['captions', 'speed', 'loop'],
+        controls: [
+          'play-large', 'restart', 'rewind', 'play', 'fast-forward',
+          'progress', 'current-time', 'duration', 'mute', 'volume',
+          'captions', 'settings', 'pip', 'airplay', 'fullscreen'
+        ],
+        fullscreen: { enabled: true, fallback: true, iosNative: false },
+      });
+    } catch (_) {
+      plyrPlayer = null;
+    }
 
-      var ready = function () {
-        status('');
-        post({ type: 'ready' });
-        video.play().catch(function () {});
-      };
+    var ready = function () {
+      status('');
+      post({ type: 'ready' });
+      video.play().catch(function () {});
+    };
 
-      if (window.Hls && window.Hls.isSupported()) {
-        // renderTextTracksNatively:false keeps hls.js from force-disabling
-        // the page's own <track> caption elements (Plyr manages them).
-        hlsInstance = new window.Hls({
-          enableWorker: true,
-          backBufferLength: 90,
-          renderTextTracksNatively: false,
-        });
-        hlsInstance.loadSource(masterUrl);
-        hlsInstance.attachMedia(video);
-        hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, function () {
-          attachCaptions(video);
-          buildQualityPane();
+    if (window.Hls && window.Hls.isSupported()) {
+      // renderTextTracksNatively:false keeps hls.js from force-disabling
+      // the page's own <track> caption elements (Plyr manages them).
+      hlsInstance = new window.Hls({
+        enableWorker: true,
+        backBufferLength: 90,
+        renderTextTracksNatively: false,
+      });
+      hlsInstance.loadSource(masterUrl);
+      hlsInstance.attachMedia(video);
+      hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, function () {
+        manifestReady = true;
+        attachCaptions();
+        buildQualityPane();
+        ready();
+      });
+      // Audio tracks only appear after the first level starts loading
+      // (hls.audioTracks is empty at MANIFEST_PARSED), so build the pane
+      // whenever hls.js publishes the track list.
+      hlsInstance.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, function () {
+        if ((hlsInstance.audioTracks || []).length >= 2) {
+          buildAudioPane();
+        }
+      });
+      hlsInstance.on(window.Hls.Events.LEVEL_SWITCHED, refreshQualityValue);
+      hlsInstance.on(window.Hls.Events.AUDIO_TRACK_SWITCHED, refreshAudioValue);
+      hlsInstance.on(window.Hls.Events.ERROR, function (_, data) {
+        if (data && data.fatal) {
+          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+            hlsInstance.startLoad();
+            return;
+          }
+          hlsInstance.destroy();
+          fail('Stream failed to play. Try again or pick another title.');
+        }
+      });
+      return;
+    }
+
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = masterUrl;
+      video.addEventListener(
+        'loadedmetadata',
+        function () {
+          manifestReady = true;
+          attachCaptions();
           ready();
-        });
-        // Audio tracks only appear after the first level starts loading
-        // (hls.audioTracks is empty at MANIFEST_PARSED), so build the pane
-        // whenever hls.js publishes the track list.
-        hlsInstance.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, function () {
-          if ((hlsInstance.audioTracks || []).length >= 2) {
-            buildAudioPane();
-          }
-        });
-        hlsInstance.on(window.Hls.Events.LEVEL_SWITCHED, refreshQualityValue);
-        hlsInstance.on(window.Hls.Events.AUDIO_TRACK_SWITCHED, refreshAudioValue);
-        hlsInstance.on(window.Hls.Events.ERROR, function (_, data) {
-          if (data && data.fatal) {
-            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-              hlsInstance.startLoad();
-              return;
-            }
-            hlsInstance.destroy();
-            fail('Stream failed to play. Try again or pick another title.');
-          }
-        });
-        return;
-      }
+        },
+        { once: true }
+      );
+      return;
+    }
 
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = masterUrl;
-        video.addEventListener(
-          'loadedmetadata',
-          function () {
-            attachCaptions(video);
-            ready();
-          },
-          { once: true }
-        );
-        return;
-      }
-
-      fail('HLS playback is not supported on this device.');
-    });
+    fail('HLS playback is not supported on this device.');
   };
 })();
 true;
@@ -944,7 +993,7 @@ export function CatalogPlayer({
     <View style={styles.container}>
       <WebView
         key={`${playbackId}-${retryKey}`}
-        source={{ uri: `${apiBaseUrl}/mobile/home?app=1` }}
+        source={{ uri: `${apiBaseUrl}/robots.txt` }}
         style={styles.webview}
         originWhitelist={['https://*', 'about:*', 'blob:*', 'data:*']}
         javaScriptEnabled
