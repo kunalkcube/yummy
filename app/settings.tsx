@@ -334,6 +334,10 @@ export default function SettingsScreen() {
         AppAlert.alert('Activation unavailable', 'Check your service domain and connection, then try again.');
         return;
       }
+      if (begun.session) {
+        setCatalogStatus('Existing session is still active.');
+        return;
+      }
       setCatalogStatus('Complete the ad check in your browser, then return here.');
       await Linking.openURL(begun.adUrl);
       if (!mounted.current) return;

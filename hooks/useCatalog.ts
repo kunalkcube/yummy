@@ -513,13 +513,28 @@ export const useCatalog = () => {
     baseUrl: string;
     addHash: string;
     adUrl: string;
+    /** Set when the cookie jar already holds a verified session. */
+    session?: CatalogSession;
   } | null> => {
     if (!catalogDomain) return null;
 
     const client = createClient(catalogDomain);
     const homeResponse = await client.get('/mobile/home', { params: { app: 1 } });
     const addHash = extractAddHash(String(homeResponse.data ?? ''));
-    if (!addHash) return null;
+    if (!addHash) {
+      // The native cookie jar keeps t_hash_t after a domain change or a
+      // cleared session. The service then answers with the activated page
+      // (no addhash), so re-check the cookie instead of failing activation.
+      if (!(await verifySession(catalogDomain))) return null;
+
+      const session: CatalogSession = {
+        tHashT: '',
+        baseUrl: catalogDomain,
+        setAt: Date.now(),
+      };
+      await saveCatalogSession(session);
+      return { baseUrl: catalogDomain, addHash: '', adUrl: '', session };
+    }
 
     const adHost = catalogAdHost(catalogDomain);
     if (!adHost) return null;
@@ -529,7 +544,7 @@ export const useCatalog = () => {
       addHash,
       adUrl: `${adHost}/?ffr455=${encodeURIComponent(addHash)}&a=y&t=${Date.now()}`,
     };
-  }, [catalogDomain]);
+  }, [catalogDomain, saveCatalogSession, verifySession]);
 
   /**
    * Step 2 of activation: poll verify2.php until "All Done". The session cookie

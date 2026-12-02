@@ -1,7 +1,7 @@
 {
   "name": "yummy",
   "main": "expo-router/entry",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Personal movie/TV show streaming app with TMDB integration",
   "license": "MIT",
   "scripts": {
