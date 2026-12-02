@@ -1,6 +1,11 @@
 import { useSettings } from '@/contexts/SettingsContext';
 import { CatalogMatchCriteria, parseMatchYear } from '@/utils/catalogMatch';
+import { desktopAdapter } from '@/utils/desktopNetwork';
+import { isTauri } from '@tauri-apps/api/core';
 import axios from 'axios';
+
+const api = axios.create();
+const desktop = desktopAdapter('tmdb_request');
 import { useCallback } from 'react';
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
@@ -77,6 +82,7 @@ const isBearerToken = (key: string): boolean =>
 const getAxiosConfig = (tmdbApiKey: string, params?: Record<string, unknown>) => {
   if (isBearerToken(tmdbApiKey)) {
     return {
+      adapter: isTauri() ? desktop : undefined,
       timeout: 15_000,
       headers: {
         accept: 'application/json',
@@ -87,10 +93,15 @@ const getAxiosConfig = (tmdbApiKey: string, params?: Record<string, unknown>) =>
   }
 
   return {
+    adapter: isTauri() ? desktop : undefined,
     timeout: 15_000,
     params: { ...params, api_key: tmdbApiKey },
   };
 };
+
+export function testTMDBConnection(key: string, signal: AbortSignal) {
+  return api.get(`${TMDB_BASE_URL}/trending/all/week`, { ...getAxiosConfig(key), signal });
+}
 
 export const useTMDB = () => {
   const { tmdbApiKey } = useSettings();
@@ -98,7 +109,7 @@ export const useTMDB = () => {
   const fetchTrending = useCallback(async (): Promise<Movie[]> => {
     if (!tmdbApiKey) return [];
     try {
-      const response = await axios.get(
+      const response = await api.get(
         `${TMDB_BASE_URL}/trending/all/week`,
         getAxiosConfig(tmdbApiKey)
       );
@@ -123,7 +134,7 @@ export const useTMDB = () => {
           params.with_watch_monetization_types = 'flatrate|free|ads|rent|buy';
         }
 
-        const response = await axios.get(endpoint, getAxiosConfig(tmdbApiKey, params));
+        const response = await api.get(endpoint, getAxiosConfig(tmdbApiKey, params));
         return response.data.results || [];
       } catch {
         return [];
@@ -136,7 +147,7 @@ export const useTMDB = () => {
     async (type: 'movie' | 'tv' = 'movie'): Promise<Movie[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/${type}/top_rated`,
           getAxiosConfig(tmdbApiKey)
         );
@@ -151,7 +162,7 @@ export const useTMDB = () => {
   const fetchUpcoming = useCallback(async (): Promise<Movie[]> => {
     if (!tmdbApiKey) return [];
     try {
-      const response = await axios.get(
+      const response = await api.get(
         `${TMDB_BASE_URL}/movie/upcoming`,
         getAxiosConfig(tmdbApiKey)
       );
@@ -165,7 +176,7 @@ export const useTMDB = () => {
     async (query: string): Promise<Movie[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/search/multi`,
           getAxiosConfig(tmdbApiKey, { query })
         );
@@ -183,7 +194,7 @@ export const useTMDB = () => {
     async (id: number, type: 'movie' | 'tv'): Promise<Movie | null> => {
       if (!tmdbApiKey) return null;
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/${type}/${id}`,
           getAxiosConfig(tmdbApiKey)
         );
@@ -199,7 +210,7 @@ export const useTMDB = () => {
     async (id: number, type: 'movie' | 'tv'): Promise<CastMember[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/${type}/${id}/credits`,
           getAxiosConfig(tmdbApiKey)
         );
@@ -226,10 +237,10 @@ export const useTMDB = () => {
       const criteria: CatalogMatchCriteria = { year: null };
 
       const [detailsResult, creditsResult] = await Promise.all([
-        axios
+        api
           .get(`${TMDB_BASE_URL}/${type}/${id}`, getAxiosConfig(tmdbApiKey))
           .catch(() => null),
-        axios
+        api
           .get(`${TMDB_BASE_URL}/${type}/${id}/credits`, getAxiosConfig(tmdbApiKey))
           .catch(() => null),
       ]);
@@ -276,7 +287,7 @@ export const useTMDB = () => {
     async (id: number, type: 'movie' | 'tv'): Promise<Movie[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/${type}/${id}/recommendations`,
           getAxiosConfig(tmdbApiKey)
         );
@@ -292,7 +303,7 @@ export const useTMDB = () => {
     async (id: number): Promise<PersonDetails | null> => {
       if (!tmdbApiKey) return null;
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/person/${id}`,
           getAxiosConfig(tmdbApiKey)
         );
@@ -308,7 +319,7 @@ export const useTMDB = () => {
     async (id: number): Promise<PersonCredit[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/person/${id}/combined_credits`,
           getAxiosConfig(tmdbApiKey)
         );
@@ -324,7 +335,7 @@ export const useTMDB = () => {
     async (tvId: number, seasonNumber: number): Promise<Episode[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await axios.get(
+        const response = await api.get(
           `${TMDB_BASE_URL}/tv/${tvId}/season/${seasonNumber}`,
           getAxiosConfig(tmdbApiKey)
         );

@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { AppAlert } from '@/components/AppAlert';
 import { CONTENT_MAX_WIDTH, ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
@@ -36,13 +37,13 @@ const FILTERS: { id: Filter; label: string }[] = [
 
 const backdropUri = (item: WatchHistoryItem) =>
   item.backdropPath
-    ? `https://image.tmdb.org/t/p/w1280${item.backdropPath}`
+    ? tmdbArtwork('w1280', item.backdropPath)
     : item.posterPath
-      ? `https://image.tmdb.org/t/p/w780${item.posterPath}`
+      ? tmdbArtwork('w780', item.posterPath)
       : null;
 
 const posterUri = (item: WatchHistoryItem) =>
-  item.posterPath ? `https://image.tmdb.org/t/p/w342${item.posterPath}` : null;
+  item.posterPath ? tmdbArtwork('w342', item.posterPath) : null;
 
 export default function WatchHistoryScreen() {
   const router = useRouter();

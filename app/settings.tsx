@@ -1,3 +1,4 @@
+import { useWideBrowseLayout } from '@/hooks/useIsDesktop';
 import { AppAlert } from '@/components/AppAlert';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { CATALOG_SESSION_TTL_MS } from '@/constants/catalog';
@@ -16,7 +17,9 @@ import { useAppUpdate } from '@/contexts/UpdateContext';
 import { useCatalog } from '@/hooks/useCatalog';
 import { isTmdbDnsAvailable } from '@/utils/tmdbDns';
 import { RELEASES_URL } from '@/utils/releases';
-import axios, { isAxiosError } from 'axios';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isAxiosError } from 'axios';
+import { testTMDBConnection } from '@/hooks/useTMDB';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Download, Eye, EyeOff,
@@ -196,7 +199,11 @@ export default function SettingsScreen() {
   const mounted = useRef(true);
   const apiKeyEdited = useRef(false);
   const apiTestController = useRef<AbortController | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => tab === 'about' ? 'About' : 'General');
+  const activationController = useRef<AbortController | null>(null);
+  const desktop = isTauri();
+  const wide = useWideBrowseLayout();
+  const catalogAvailable = desktop || Platform.OS !== 'web';
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => tab === 'about' ? 'About' : tab === 'playback' ? 'Playback' : 'General');
   const [localStreamUrl, setLocalStreamUrl] = useState(streamUrl);
   const [localApiKey, setLocalApiKey] = useState(tmdbApiKey);
   const [localProvider, setLocalProvider] = useState(streamProvider);
@@ -223,6 +230,7 @@ export default function SettingsScreen() {
     return () => {
       mounted.current = false;
       apiTestController.current?.abort();
+      activationController.current?.abort();
     };
   }, []);
 
@@ -287,14 +295,7 @@ export default function SettingsScreen() {
     setApiTest('testing');
     setApiTestMessage('Checking your connection to TMDB…');
     try {
-      const isBearerToken = key.startsWith('eyJ') || key.length > 100;
-      await axios.get('https://api.themoviedb.org/3/trending/all/week', {
-        ...(isBearerToken
-          ? { headers: { accept: 'application/json', Authorization: `Bearer ${key}` } }
-          : { params: { api_key: key } }),
-        timeout: 15_000,
-        signal: controller.signal,
-      });
+      await testTMDBConnection(key, controller.signal);
       if (controller.signal.aborted) return;
       setApiTest('valid');
       setApiTestMessage('Connected to TMDB.');
@@ -324,12 +325,15 @@ export default function SettingsScreen() {
   };
 
   const handleCatalogActivate = async () => {
-    if (catalogActivating || !catalogDomain || domainDirty) return;
+    if (catalogActivating || !catalogDomain || domainDirty || !catalogAvailable) return;
+    const controller = new AbortController();
+    activationController.current = controller;
+    const { signal } = controller;
     setCatalogActivating(true);
     setCatalogStatus('Preparing activation…');
     try {
-      const begun = await startActivation();
-      if (!mounted.current) return;
+      const begun = await startActivation(signal);
+      if (!mounted.current || signal.aborted) return;
       if (!begun) {
         AppAlert.alert('Activation unavailable', 'Check your service domain and connection, then try again.');
         return;
@@ -339,19 +343,21 @@ export default function SettingsScreen() {
         return;
       }
       setCatalogStatus('Complete the ad check in your browser, then return here.');
-      await Linking.openURL(begun.adUrl);
+      if (desktop) await invoke('open_catalog_activation', { baseUrl: begun.baseUrl, url: begun.adUrl });
+      else await Linking.openURL(begun.adUrl);
       if (!mounted.current) return;
       const session = await pollActivation(begun.baseUrl, begun.addHash, (status) => {
-        if (mounted.current && status) setCatalogStatus(status);
-      });
-      if (!mounted.current) return;
+        if (mounted.current && status && !signal.aborted) setCatalogStatus(status === 'All Done' ? 'Checking your session…' : status);
+      }, signal);
+      if (!mounted.current || signal.aborted) return;
       if (!session) {
         AppAlert.alert('Activation timed out', 'Try again and keep the opened ad page for about 30 seconds.');
       }
     } catch {
-      if (mounted.current) AppAlert.alert('Activation failed', 'Could not complete activation. Please try again.');
+      if (mounted.current && !signal.aborted) AppAlert.alert('Activation failed', 'Could not complete activation. Please try again.');
     } finally {
-      if (mounted.current) {
+      if (mounted.current && activationController.current === controller) {
+        activationController.current = null;
         setCatalogStatus('');
         setCatalogActivating(false);
       }
@@ -409,7 +415,7 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ScreenContainer style={styles.container}>
+    <ScreenContainer style={styles.container} maxWidth={1040}>
       <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
           <View style={styles.headerRow}>
@@ -423,8 +429,8 @@ export default function SettingsScreen() {
               <ArrowLeft size={20} color={Colors.text} />
             </TouchableOpacity>
             <View style={styles.headerCopy}>
-              <Text style={styles.pageTitle}>Settings</Text>
-              <Text style={styles.pageSubtitle}>Make Yummy yours.</Text>
+              <Text style={[styles.pageTitle, wide && styles.wideTitle]}>Settings</Text>
+              {!wide && <Text style={styles.pageSubtitle}>Make Yummy yours.</Text>}
             </View>
           </View>
           <View style={styles.tabs} accessibilityRole="tablist">
@@ -458,8 +464,8 @@ export default function SettingsScreen() {
           showsVerticalScrollIndicator={false}
         >
           {activeTab === 'General' && (
-            <>
-              <View style={styles.section}>
+            <View style={wide && styles.generalGrid}>
+              <View style={[styles.section, wide && styles.credentialPanel]}>
                 <View style={styles.sectionHeading}>
                   <View style={styles.headingIcon}><Film size={20} color={Colors.text} /></View>
                   <View style={styles.headingCopy}>
@@ -531,6 +537,7 @@ export default function SettingsScreen() {
                 </TouchableOpacity>
               </View>
 
+              <View style={wide && styles.generalAside}>
               {Platform.OS === 'android' && (
                 <View style={styles.section}>
                   <View style={styles.sectionHeading}>
@@ -575,6 +582,13 @@ export default function SettingsScreen() {
                 </View>
               )}
 
+              {desktop && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>TMDB connection</Text>
+                  <Text style={styles.description}>Yummy retries movie discovery and artwork using Cloudflare DNS when the usual connection fails.</Text>
+                </View>
+              )}
+
               <View style={styles.section}>
                 <Text style={styles.sectionLabel}>Your setup</Text>
                 <TouchableOpacity style={styles.summaryRow} onPress={() => changeTab('Playback')} activeOpacity={0.85} accessibilityRole="button">
@@ -594,7 +608,8 @@ export default function SettingsScreen() {
                   <ChevronRight size={18} color={Colors.textSecondary} />
                 </TouchableOpacity>
               </View>
-            </>
+              </View>
+            </View>
           )}
 
           {activeTab === 'Playback' && (
@@ -707,10 +722,9 @@ export default function SettingsScreen() {
                     <View style={styles.headingIcon}><KeyRound size={20} color={Colors.text} /></View>
                     <View style={styles.headingCopy}>
                       <Text style={styles.sectionTitle}>Catalog Service</Text>
-                      <Text style={styles.description}>Connect your own compatible service. Native playback only.</Text>
+                      <Text style={styles.description}>Connect your own compatible service.</Text>
                     </View>
                   </View>
-                  <Text style={styles.sectionLabel}>01 / Service domain</Text>
                   <SettingsField
                     label="Service domain"
                     value={localCatalogDomain}
@@ -734,15 +748,16 @@ export default function SettingsScreen() {
                   </Text>
 
                   <View style={styles.activationSection}>
-                    <Text style={styles.sectionLabel}>02 / Activate playback</Text>
+                    <Text style={styles.sectionLabel}>Activate playback</Text>
                     <View style={styles.statusRow} accessibilityLiveRegion="polite">
                       {catalogActivating ? <ActivityIndicator size="small" color={Colors.accent} />
                         : catalogReady ? <Check size={16} color={Colors.text} /> : <KeyRound size={16} color={Colors.textSecondary} />}
                       <Text style={styles.statusText}>{catalogActivating ? 'Activation in progress' : catalogStatusLabel}</Text>
                     </View>
                     <Text style={styles.hint}>
-                      Activation opens an ad page in your browser. Keep it open for about 30 seconds, then return here.
-                      Sessions last about {Math.round(CATALOG_SESSION_TTL_MS / 3_600_000)} hours.
+                      {catalogAvailable
+                        ? `Complete the activation page in your browser and return here. Sessions last about ${Math.round(CATALOG_SESSION_TTL_MS / 3_600_000)} hours.`
+                        : 'Open Yummy’s desktop or mobile app to activate Catalog Service.'}
                     </Text>
                     {catalogActivating && <Text style={styles.progressText} accessibilityLiveRegion="polite">{catalogStatus}</Text>}
                     {domainDirty && catalogDomain ? <Text style={styles.hint}>Save your domain change before activating.</Text> : null}
@@ -750,9 +765,16 @@ export default function SettingsScreen() {
                       <SettingsButton
                         label={catalogActivating ? 'Activating…' : catalogActive ? 'Re-activate' : 'Activate service'}
                         onPress={() => void handleCatalogActivate()}
-                        disabled={!catalogDomain || domainDirty || saving !== null}
+                        disabled={!catalogAvailable || !catalogDomain || domainDirty || saving !== null}
                         loading={catalogActivating}
                       />
+                      {catalogActivating && (
+                        <SettingsButton label="Cancel" secondary onPress={() => {
+                          activationController.current?.abort();
+                          setCatalogActivating(false);
+                          setCatalogStatus('');
+                        }} />
+                      )}
                       {catalogActive && (
                         <SettingsButton
                           label="Deactivate"
@@ -925,7 +947,7 @@ export default function SettingsScreen() {
                   </View>
                 </View>
                 <Text style={styles.bodyText}>Credentials, service sessions, playlists, favorites, watchlist, watch history, and watched progress are stored locally on this device using AsyncStorage.</Text>
-                <Text style={styles.bodyText}>The Android DNS preference stays in native device storage. When enabled, TMDB DNS queries go to Cloudflare, with device DNS as a fallback.</Text>
+                <Text style={styles.bodyText}>The Android DNS preference stays on your device. Android can use Cloudflare DNS for TMDB. On desktop, Yummy tries Cloudflare when the regular connection fails.</Text>
                 <Text style={styles.bodyText}>Discovery and playback connect directly to the third-party services you use, including TMDB, manga sources, IPTV playlists, and your chosen stream provider.</Text>
               </View>
               <View style={styles.section}>
@@ -959,6 +981,10 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 24 },
   backButton: { width: 44, height: 44, borderRadius: 8, backgroundColor: Colors.surface, alignItems: 'center', justifyContent: 'center' },
   headerCopy: { flex: 1 },
+  wideTitle: { fontSize: 30 },
+  generalGrid: { flexDirection: 'row', gap: 26, alignItems: 'flex-start' },
+  credentialPanel: { flex: 6, minWidth: 0, padding: 18, borderRadius: 8, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#101010' },
+  generalAside: { flex: 4, minWidth: 0, paddingHorizontal: 12, paddingTop: 18 },
   pageTitle: { fontSize: 24, fontFamily: Fonts.GeistMono.Bold, color: Colors.text },
   pageSubtitle: { fontSize: 12, fontFamily: Fonts.GeistMono.Regular, color: Colors.textSecondary, marginTop: 4 },
   tabs: { flexDirection: 'row', gap: 4 },

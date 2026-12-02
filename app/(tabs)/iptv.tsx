@@ -1,4 +1,5 @@
-import { ScreenContainer } from '@/components/layout/ScreenContainer';
+import { useBrowseWidth, useIsDesktop } from '@/hooks/useIsDesktop';
+import { CONTENT_MAX_WIDTH, ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { webInputReset } from '@/constants/inputStyles';
@@ -26,6 +27,10 @@ const ALL_GROUPS = 'All';
 export default function IptvScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const wide = useIsDesktop();
+  const contentWidth = Math.min(useBrowseWidth(), CONTENT_MAX_WIDTH);
+  const columns = wide ? (contentWidth >= 1050 ? 3 : 2) : 1;
+  const tileWidth = (contentWidth - 32 - 12 * (columns - 1)) / columns;
   const {
     iptvPlaylists,
     iptvChannels,
@@ -170,7 +175,7 @@ export default function IptvScreen() {
     const isFavorite = favoriteIds.has(item.id);
 
     return (
-      <View style={styles.channelRow}>
+      <View style={[styles.channelRow, wide && styles.channelTile, wide && { width: tileWidth }]}>
         <TouchableOpacity
           style={styles.channelPressable}
           onPress={() => openChannel(item)}
@@ -387,6 +392,9 @@ export default function IptvScreen() {
     <ScreenContainer style={styles.container}>
     <FlatList
       style={styles.container}
+      key={columns}
+      numColumns={columns}
+      columnWrapperStyle={wide ? styles.channelGridRow : undefined}
       data={filteredChannels}
       keyExtractor={(item) => item.id}
       renderItem={renderChannel}
@@ -547,6 +555,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     textTransform: 'uppercase',
   },
+  channelGridRow: { gap: 12, paddingHorizontal: 16 },
+  channelTile: { marginHorizontal: 0, marginBottom: 12, paddingHorizontal: 10,
+    borderBottomWidth: 0, borderRadius: 8, backgroundColor: Colors.surface },
   channelRow: {
     alignItems: 'center',
     flexDirection: 'row',

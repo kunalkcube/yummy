@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { HorizontalScrollRow } from '@/components/HorizontalScrollRow';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
@@ -90,7 +91,7 @@ export default function PersonScreen() {
       <Image
         source={{
           uri: item.poster_path
-            ? `https://image.tmdb.org/t/p/w342${item.poster_path}`
+            ? tmdbArtwork('w342', item.poster_path)
             : 'https://via.placeholder.com/342x513?text=No+Image',
         }}
         style={styles.creditImage}
@@ -139,7 +140,7 @@ export default function PersonScreen() {
   }
 
   const profileUrl = person.profile_path
-    ? `https://image.tmdb.org/t/p/w500${person.profile_path}`
+    ? tmdbArtwork('w500', person.profile_path)
     : null;
 
   const age = person.birthday ? calculateAge(person.birthday) : null;

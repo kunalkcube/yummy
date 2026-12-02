@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
@@ -21,7 +22,7 @@ export const MovieCard = ({ movie, onPress, caption }: MovieCardProps) => {
   const cardHeight = cardWidth * 1.55;
 
   const posterUrl = movie.poster_path
-    ? `https://image.tmdb.org/t/p/w500${movie.poster_path}`
+    ? tmdbArtwork('w500', movie.poster_path)
     : 'https://via.placeholder.com/500x750?text=No+Image';
 
   const rating = movie.vote_average ? movie.vote_average.toFixed(1) : null;

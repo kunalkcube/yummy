@@ -1,7 +1,7 @@
 import { CONTENT_MAX_WIDTH } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
-import { useIsDesktop } from '@/hooks/useIsDesktop';
+import { useDesktopRail, useIsDesktop } from '@/hooks/useIsDesktop';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import * as Haptics from 'expo-haptics';
 import { BookOpen, Home, Radio, Search } from 'lucide-react-native';
@@ -22,6 +22,7 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
   const insets = useSafeAreaInsets();
   const bottomPad = Math.max(insets.bottom, 10);
   const isDesktop = useIsDesktop();
+  if (useDesktopRail()) return null;
 
   const tabs = (
     <>

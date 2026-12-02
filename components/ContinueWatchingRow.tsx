@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { HorizontalScrollRow } from '@/components/HorizontalScrollRow';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
@@ -41,7 +42,7 @@ export function ContinueWatchingRow({
   const renderCard = (item: ContinueWatchingItem) => {
     const imagePath = item.backdropPath || item.posterPath;
     const imageUrl = imagePath
-      ? `https://image.tmdb.org/t/p/w780${imagePath}`
+      ? tmdbArtwork('w780', imagePath)
       : 'https://via.placeholder.com/780x440?text=No+Image';
     const caption = continueWatchingCaption(item);
 

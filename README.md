@@ -30,7 +30,7 @@ Personal media client for movies, TV, manga, and IPTV — built with React Nativ
 - Search the TMDB catalog
 - Details with cast, seasons/episodes, and recommendations
 - Person profiles and filmography
-- Android-only, one-tap Cloudflare DNS for TMDB requests and poster images
+- Automatic Cloudflare DNS fallback for TMDB on desktop and a DNS switch on Android
 - Play through configurable third-party embed providers (WebView) after accepting an on-device risk notice; real hostnames shown in Settings
 - Optional native **Catalog Service** provider: supply the domain of your own OTT service in Settings, activate a one-time session, and titles play through an in-app hls.js/Plyr player
 - Android **offline downloads** from Catalog Service: choose available resolution, audio language, and captions in the player; manage progress/pause/resume/delete under More → Downloads and play completed videos without a connection
@@ -91,7 +91,11 @@ Then open **More** (⋯ on Home) → **Settings**, accept the stream notice if y
 
 ## Catalog Service
 
-The **Catalog Service** provider is service-agnostic: Yummy ships no streaming domain. Under **Settings → Catalog Service**, enter the domain of the OTT service you use (a public HTTPS host) and save it, then tap **Activate**. Activation opens your service's verification page in a browser for ~30 seconds; once it confirms, the session unlocks the catalog for ~12 hours and the native player handles playback (Android/iOS only — web and desktop show a "native playback required" message). Changing the domain clears the saved session, so re-activate after a change.
+The **Catalog Service** provider is service-agnostic: Yummy ships no streaming domain. Under **Settings → Playback → Catalog Service**, enter the domain of the OTT service you use (a public HTTPS host) and save it, then tap **Activate**. Activation opens your service's verification page in a browser for ~30 seconds; once it confirms, the session unlocks the catalog for ~12 hours and the player handles playback on Android, iOS, and desktop. The desktop Catalog player opens in a separate window. Changing the domain clears the saved session, so re-activate after a change.
+
+## Linux desktop playback
+
+On Debian or Ubuntu, install the Yummy package with `apt` to pull in its GStreamer dependencies. If Yummy is already installed from an older package, install `gstreamer1.0-plugins-bad` and `gstreamer1.0-libav`, then restart Yummy. Install both packages on the Ubuntu build machine before building an AppImage so Tauri can bundle them.
 
 ## IPTV
 
@@ -113,11 +117,11 @@ If TMDB fails to load because of your network's DNS, open **Settings → General
 
 The option is off by default. It uses Cloudflare DNS-over-HTTPS for `api.themoviedb.org` and `image.tmdb.org`; if Cloudflare cannot resolve a name, it tries device DNS. It cannot fix every network restriction. Use **Test connection** in General to check TMDB access.
 
-This requires a native Android build; Expo Go, iOS, web, and desktop use their existing DNS. For device-wide Cloudflare DNS, Android also supports Settings → Network → Private DNS → `one.one.one.one`.
+Desktop tries its regular connection first and automatically retries TMDB requests and artwork through Cloudflare DNS when that connection fails. **Test connection** uses the same path as browsing. The Android switch requires an Android build with the native module.
 
 ## Privacy
 
-Yummy has **no backend**. TMDB credentials, IPTV playlists/channels, favorites, and stream-disclaimer acceptance stay on this device (AsyncStorage). The Android DNS flag stays in native SharedPreferences so it can be applied before networking starts. Offline media and its Media3 index stay in private app storage. Network traffic goes to the third-party APIs you use (TMDB, IPTV playlists, manga sources, stream embeds and download sources), plus Cloudflare for TMDB DNS lookups when enabled.
+Yummy has **no backend**. TMDB credentials, IPTV playlists/channels, favorites, and stream-disclaimer acceptance stay on this device (AsyncStorage). The Android DNS flag stays in native SharedPreferences so it can be applied before networking starts. Offline media and its Media3 index stay in private app storage. Network traffic goes to the third-party APIs you use (TMDB, IPTV playlists, manga sources, stream embeds and download sources), plus Cloudflare for TMDB DNS lookups when enabled on Android or needed on desktop.
 
 ## Software updates
 

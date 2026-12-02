@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { AppAlert } from '@/components/AppAlert';
 import { CONTENT_MAX_WIDTH, ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
@@ -34,9 +35,9 @@ const HERO_INTERVAL_MS = 4500;
 
 const heroImageUri = (item: WatchlistItem) =>
   item.backdropPath
-    ? `https://image.tmdb.org/t/p/w1280${item.backdropPath}`
+    ? tmdbArtwork('w1280', item.backdropPath)
     : item.posterPath
-      ? `https://image.tmdb.org/t/p/w780${item.posterPath}`
+      ? tmdbArtwork('w780', item.posterPath)
       : null;
 
 export default function MyListScreen() {
@@ -134,7 +135,7 @@ export default function MyListScreen() {
 
   const renderItem = ({ item, index }: { item: WatchlistItem; index: number }) => {
     const posterUrl = item.posterPath
-      ? `https://image.tmdb.org/t/p/w500${item.posterPath}`
+      ? tmdbArtwork('w500', item.posterPath)
       : 'https://via.placeholder.com/500x750?text=No+Image';
 
     return (

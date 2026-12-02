@@ -1,3 +1,4 @@
+import { tmdbArtwork } from '@/utils/desktopNetwork';
 import { AppAlert } from '@/components/AppAlert';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { Colors } from '@/constants/colors';
@@ -87,7 +88,7 @@ const DownloadPoster = memo(function DownloadPoster({ id, uri, tmdbId, mediaType
     let cancelled = false;
     void fetchDetails(tmdbId, mediaType).then((details) => {
       if (!cancelled && details?.poster_path) {
-        return requestDownloadPoster(id, `https://image.tmdb.org/t/p/w342${details.poster_path}`);
+        return requestDownloadPoster(id, tmdbArtwork('w342', details.poster_path));
       }
     }).catch(() => {});
     return () => { cancelled = true; };
