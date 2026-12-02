@@ -15,15 +15,15 @@ import {
 import { useSettings } from '@/contexts/SettingsContext';
 import { useAppUpdate } from '@/contexts/UpdateContext';
 import { useCatalog } from '@/hooks/useCatalog';
-import { isTmdbDnsAvailable } from '@/utils/tmdbDns';
 import { RELEASES_URL } from '@/utils/releases';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { isAxiosError } from 'axios';
 import { testTMDBConnection } from '@/hooks/useTMDB';
+import { hasBuiltInTmdbKeys } from '@/utils/tmdbKeys';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Download, Eye, EyeOff,
-  Film, Info, KeyRound, ListVideo, LockKeyhole, Network, Play, Plus, Radio, ShieldCheck, Trash2, X,
+  Film, Info, KeyRound, ListVideo, LockKeyhole, Play, Plus, Radio, ShieldCheck, Trash2, X,
 } from 'lucide-react-native';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
@@ -182,7 +182,6 @@ function SoftwareUpdates() {
 export default function SettingsScreen() {
   const {
     streamUrl, tmdbApiKey, streamProvider, streamDisclaimerAccepted, catalogDomain,
-    tmdbDnsEnabled, setTmdbDnsEnabled,
     iptvPlaylists, iptvChannels, setStreamUrl, setTmdbApiKey, setStreamProvider,
     acceptStreamDisclaimer, setCatalogDomain, addIptvPlaylist, removeIptvPlaylist,
     addIptvChannel, removeIptvChannel,
@@ -213,7 +212,6 @@ export default function SettingsScreen() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiTest, setApiTest] = useState<'idle' | 'testing' | 'valid' | 'invalid'>('idle');
   const [apiTestMessage, setApiTestMessage] = useState('');
-  const [dnsApplying, setDnsApplying] = useState(false);
   const [saving, setSaving] = useState<SaveTarget | null>(null);
   const [catalogActivating, setCatalogActivating] = useState(false);
   const [catalogStatus, setCatalogStatus] = useState('');
@@ -288,7 +286,7 @@ export default function SettingsScreen() {
 
   const testAPI = async () => {
     const key = localApiKey.trim();
-    if (!key || apiTest === 'testing') return;
+    if ((!key && !hasBuiltInTmdbKeys) || apiTest === 'testing') return;
     apiTestController.current?.abort();
     const controller = new AbortController();
     apiTestController.current = controller;
@@ -306,21 +304,6 @@ export default function SettingsScreen() {
       setApiTestMessage(status === 401 || status === 403
         ? 'Credential not accepted. Check your API key or read access token.'
         : 'Could not reach TMDB. Check your connection and try again.');
-    }
-  };
-
-  const handleToggleDns = async () => {
-    if (dnsApplying) return;
-    setDnsApplying(true);
-    apiTestController.current?.abort();
-    setApiTest('idle');
-    setApiTestMessage('');
-    try {
-      await setTmdbDnsEnabled(!tmdbDnsEnabled);
-    } catch (error) {
-      AppAlert.alert('DNS setting not changed', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      if (mounted.current) setDnsApplying(false);
     }
   };
 
@@ -474,8 +457,12 @@ export default function SettingsScreen() {
                   </View>
                 </View>
                 <View style={styles.statusRow}>
-                  {tmdbApiKey ? <Check size={14} color={Colors.text} /> : <KeyRound size={14} color={Colors.textSecondary} />}
-                  <Text style={styles.statusText}>{tmdbApiKey ? 'Credential saved on this device' : 'Setup needed'}</Text>
+                  {tmdbApiKey || hasBuiltInTmdbKeys ? <Check size={14} color={Colors.text} /> : <KeyRound size={14} color={Colors.textSecondary} />}
+                  <Text style={styles.statusText}>
+                    {tmdbApiKey ? 'Custom credential saved on this device'
+                      : hasBuiltInTmdbKeys ? 'Using built-in key · add your own below (optional)'
+                        : 'Setup needed'}
+                  </Text>
                   {apiDirty && <Text style={styles.unsavedText}>Unsaved</Text>}
                 </View>
                 <SettingsField
@@ -501,7 +488,11 @@ export default function SettingsScreen() {
                     </TouchableOpacity>
                   }
                 />
-                <Text style={styles.hint}>Accepts a v3 API key or API read access token. Stored only on this device.</Text>
+                <Text style={styles.hint}>
+                  {hasBuiltInTmdbKeys
+                    ? 'Optional: enter your own v3 API key or read access token. Leave empty to use built-in keys.'
+                    : 'Accepts a v3 API key or API read access token. Stored only on this device.'}
+                </Text>
                 <View style={styles.buttonRow}>
                   <SettingsButton
                     label={saving === 'api' ? 'Saving…' : 'Save credential'}
@@ -513,7 +504,7 @@ export default function SettingsScreen() {
                     label={apiTest === 'testing' ? 'Testing…' : 'Test connection'}
                     onPress={() => void testAPI()}
                     secondary
-                    disabled={!localApiKey.trim() || dnsApplying}
+                    disabled={!localApiKey.trim() && !hasBuiltInTmdbKeys}
                     loading={apiTest === 'testing'}
                   />
                 </View>
@@ -538,57 +529,6 @@ export default function SettingsScreen() {
               </View>
 
               <View style={wide && styles.generalAside}>
-              {Platform.OS === 'android' && (
-                <View style={styles.section}>
-                  <View style={styles.sectionHeading}>
-                    <View style={styles.headingIcon}><Network size={20} color={Colors.text} /></View>
-                    <View style={styles.headingCopy}>
-                      <Text style={styles.sectionTitle}>Connection</Text>
-                      <Text style={styles.description}>Trouble loading TMDB on Wi-Fi or mobile data?</Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={[styles.dnsToggle, tmdbDnsEnabled && styles.dnsToggleEnabled]}
-                    onPress={() => void handleToggleDns()}
-                    disabled={dnsApplying || !isTmdbDnsAvailable}
-                    activeOpacity={0.85}
-                    accessibilityRole="switch"
-                    accessibilityLabel="Use Cloudflare DNS for TMDB"
-                    accessibilityHint="Applies immediately to Yummy’s movie discovery and poster images only."
-                    accessibilityState={{ checked: tmdbDnsEnabled, disabled: dnsApplying || !isTmdbDnsAvailable, busy: dnsApplying }}
-                  >
-                    <View style={styles.rowCopy}>
-                      <Text style={styles.rowTitle}>Use Cloudflare DNS for TMDB</Text>
-                      <Text style={styles.rowMeta}>Movie discovery & poster images</Text>
-                    </View>
-                    {dnsApplying ? <ActivityIndicator size="small" color={Colors.accent} /> : (
-                      <View style={[styles.dnsIndicator, tmdbDnsEnabled && styles.dnsIndicatorEnabled]}>
-                        <Text style={styles.dnsIndicatorText}>{tmdbDnsEnabled ? 'ON' : 'OFF'}</Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                  <Text style={styles.dnsStatus} accessibilityLiveRegion="polite">
-                    {!isTmdbDnsAvailable ? 'Available in an Android build of Yummy.'
-                      : dnsApplying ? 'Applying DNS setting…'
-                        : tmdbDnsEnabled ? 'Cloudflare DNS enabled · saved on this device'
-                          : 'Using your device’s DNS · off by default'}
-                  </Text>
-                  <Text style={styles.hint}>
-                    Uses encrypted DNS inside Yummy. No Android settings to change.
-                    If Cloudflare is unavailable, Yummy tries your device’s DNS.
-                    This can help DNS-related loading issues, but not every network block.
-                  </Text>
-                  <Text style={styles.hint}>Applies immediately. Use Test connection above to check TMDB.</Text>
-                </View>
-              )}
-
-              {desktop && (
-                <View style={styles.section}>
-                  <Text style={styles.sectionTitle}>TMDB connection</Text>
-                  <Text style={styles.description}>Yummy retries movie discovery and artwork using Cloudflare DNS when the usual connection fails.</Text>
-                </View>
-              )}
-
               <View style={styles.section}>
                 <Text style={styles.sectionLabel}>Your setup</Text>
                 <TouchableOpacity style={styles.summaryRow} onPress={() => changeTab('Playback')} activeOpacity={0.85} accessibilityRole="button">
@@ -947,7 +887,7 @@ export default function SettingsScreen() {
                   </View>
                 </View>
                 <Text style={styles.bodyText}>Credentials, service sessions, playlists, favorites, watchlist, watch history, and watched progress are stored locally on this device using AsyncStorage.</Text>
-                <Text style={styles.bodyText}>The Android DNS preference stays on your device. Android can use Cloudflare DNS for TMDB. On desktop, Yummy tries Cloudflare when the regular connection fails.</Text>
+                <Text style={styles.bodyText}>Yummy uses Cloudflare DNS for TMDB by default and falls back to your device’s DNS if Cloudflare is unavailable.</Text>
                 <Text style={styles.bodyText}>Discovery and playback connect directly to the third-party services you use, including TMDB, manga sources, IPTV playlists, and your chosen stream provider.</Text>
               </View>
               <View style={styles.section}>
@@ -1038,12 +978,6 @@ const styles = StyleSheet.create({
   radio: { width: 20, height: 20, borderRadius: 6, borderWidth: 1, borderColor: Colors.textSecondary, alignItems: 'center', justifyContent: 'center' },
   radioSelected: { backgroundColor: Colors.accent, borderColor: Colors.accent },
   saveStatus: { marginTop: 10, marginBottom: 14 },
-  dnsToggle: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, minHeight: 72, borderWidth: 1, borderColor: Colors.border, borderRadius: 8, backgroundColor: Colors.surface },
-  dnsToggleEnabled: { borderColor: Colors.accent },
-  dnsIndicator: { minWidth: 40, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 7, borderRadius: 6, backgroundColor: Colors.card },
-  dnsIndicatorEnabled: { backgroundColor: Colors.accent },
-  dnsIndicatorText: { fontSize: 10, fontFamily: Fonts.GeistMono.Bold, color: Colors.text },
-  dnsStatus: { fontSize: 11, fontFamily: Fonts.GeistMono.Medium, color: Colors.textSecondary, lineHeight: 18, marginTop: 12, marginBottom: 12 },
   savedDomain: { fontSize: 11, fontFamily: Fonts.GeistMono.Regular, color: Colors.textSecondary, lineHeight: 18, marginTop: 12 },
   activationSection: { marginTop: 24, paddingTop: 24, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.border },
   progressText: { fontSize: 12, fontFamily: Fonts.GeistMono.Medium, color: Colors.text, lineHeight: 19, marginBottom: 14 },

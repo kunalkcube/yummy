@@ -4,7 +4,6 @@ import { useBrowseWidth, useIsDesktop } from '@/hooks/useIsDesktop';
 import { Colors } from '@/constants/colors';
 import { Fonts } from '@/constants/fonts';
 import { webInputReset } from '@/constants/inputStyles';
-import { useSettings } from '@/contexts/SettingsContext';
 import { Movie, useTMDB } from '@/hooks/useTMDB';
 import { useRouter } from 'expo-router';
 import { AlertCircle, Film, Key, Search, Star, X } from 'lucide-react-native';
@@ -22,8 +21,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function SearchScreen() {
-  const { searchContent } = useTMDB();
-  const { tmdbApiKey } = useSettings();
+  const { tmdbApiKey, searchContent } = useTMDB();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const wide = useIsDesktop();

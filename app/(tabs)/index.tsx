@@ -10,7 +10,6 @@ import {
 } from '@/constants/library';
 import { STREAMING_PROVIDERS } from '@/constants/providers';
 import { useLibrary } from '@/contexts/LibraryContext';
-import { useSettings } from '@/contexts/SettingsContext';
 import { useAppUpdate } from '@/contexts/UpdateContext';
 import { useBrowseWidth, useDesktopRail, useIsDesktop } from '@/hooks/useIsDesktop';
 import { Movie, useTMDB } from '@/hooks/useTMDB';
@@ -42,7 +41,6 @@ export default function HomeScreen() {
   } = useTMDB();
   const { continueWatching, removeContinueWatching } = useLibrary();
   const openPlayback = useOpenPlayback();
-  const { tmdbDnsEnabled } = useSettings();
   const router = useRouter();
   const { release, download } = useAppUpdate();
   const insets = useSafeAreaInsets();
@@ -127,7 +125,6 @@ export default function HomeScreen() {
     };
   }, [
     tmdbApiKey,
-    tmdbDnsEnabled,
     selectedProvider,
     reloadKey,
     fetchPopular,
@@ -396,7 +393,7 @@ export default function HomeScreen() {
               <Text style={styles.emptyText}>
                 {selectedProvider
                   ? `No content found for ${getProviderName()}`
-                  : 'Could not load TMDB. Check your connection or DNS settings, then try again.'}
+                  : 'Could not load TMDB. Check your connection, then try again.'}
               </Text>
               <TouchableOpacity
                 style={styles.emptyCta}

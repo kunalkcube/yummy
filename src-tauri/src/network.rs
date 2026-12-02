@@ -203,15 +203,16 @@ impl Network {
                 request
             }
         };
-        match request(&self.tmdb).send().await {
+        let cloudflare = match request(&self.tmdb_fallback).send().await {
+            // The resolver rotates cached addresses between fresh connections.
+            Err(error) if error.is_connect() && !error.is_timeout() => {
+                request(&self.tmdb_fallback).send().await
+            }
+            response => response,
+        };
+        match cloudflare {
             Err(error) if error.is_connect() || error.is_timeout() => {
-                match request(&self.tmdb_fallback).send().await {
-                    // The resolver rotates cached addresses between fresh connections.
-                    Err(error) if error.is_connect() && !error.is_timeout() => {
-                        request(&self.tmdb_fallback).send().await
-                    }
-                    fallback => fallback,
-                }
+                request(&self.tmdb).send().await
             }
             response => response,
         }

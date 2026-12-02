@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { IPTV_ORG_PLAYLIST, IPTV_RECENT_CHANNEL_LIMIT, IptvChannel, IptvPlaylist } from '@/constants/iptv';
 import { CATALOG_STORAGE_KEYS, normalizeCatalogDomain } from '@/constants/catalog';
-import { getStreamProvider } from '@/constants/streamProviders';
+import { DEFAULT_STREAM_PROVIDER_ID, getStreamProvider } from '@/constants/streamProviders';
 import { isIptvPlaylistUrl, isIptvStreamUrl } from '@/hooks/useIptv';
 import { applyTmdbDnsEnabled, getTmdbDnsEnabled } from '@/utils/tmdbDns';
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
@@ -122,7 +122,7 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
   const [streamUrl, setStreamUrlState] = useState('');
   const [tmdbApiKey, setTmdbApiKeyState] = useState('');
   const [tmdbDnsEnabled, setTmdbDnsEnabledState] = useState(getTmdbDnsEnabled);
-  const [streamProvider, setStreamProviderState] = useState('');
+  const [streamProvider, setStreamProviderState] = useState(DEFAULT_STREAM_PROVIDER_ID);
   const [streamDisclaimerAccepted, setStreamDisclaimerAccepted] = useState(false);
   const [catalogDomain, setCatalogDomainState] = useState('');
   const [catalogSession, setCatalogSession] = useState<CatalogSession | null>(null);
@@ -154,8 +154,11 @@ export const SettingsProvider = ({ children }: { children: ReactNode }) => {
       // stale selection cannot leave the player on a dead source.
       if (savedProvider && getStreamProvider(savedProvider)) {
         setStreamProviderState(savedProvider);
-      } else if (savedProvider) {
-        void AsyncStorage.removeItem(STORAGE_KEYS.STREAM_PROVIDER);
+      } else {
+        if (savedProvider) {
+          void AsyncStorage.removeItem(STORAGE_KEYS.STREAM_PROVIDER);
+        }
+        setStreamProviderState(DEFAULT_STREAM_PROVIDER_ID);
       }
       setStreamDisclaimerAccepted(savedDisclaimer === '1');
       setCatalogDomainState(savedCatalogDomain ?? '');

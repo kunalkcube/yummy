@@ -19,6 +19,7 @@ export interface StreamProvider {
  * settings at runtime.
  */
 export const CATALOG_PROVIDER_ID = 'catalog';
+export const DEFAULT_STREAM_PROVIDER_ID = 'vidy';
 
 export const STREAM_PROVIDERS: StreamProvider[] = [
   {

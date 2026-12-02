@@ -19,12 +19,12 @@ internal object TmdbDnsNetwork {
   private val connectionPool = ConnectionPool()
 
   @Volatile
-  var enabled = false
+  var enabled = true
     private set
 
   fun initialize(context: Context) {
     preferences = context.getSharedPreferences("yummy_tmdb_dns", Context.MODE_PRIVATE)
-    enabled = preferences.getBoolean("enabled", false)
+    enabled = true
 
     val dnsClient = OkHttpClient.Builder()
       .connectTimeout(4, TimeUnit.SECONDS)

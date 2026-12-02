@@ -11,7 +11,7 @@ const nativeDns = Platform.OS === 'android'
   : null;
 
 export const isTmdbDnsAvailable = nativeDns !== null;
-export const getTmdbDnsEnabled = () => nativeDns?.getEnabled() ?? false;
+export const getTmdbDnsEnabled = () => nativeDns?.getEnabled() ?? true;
 
 export const applyTmdbDnsEnabled = async (enabled: boolean) => {
   if (!nativeDns) throw new Error('Cloudflare DNS requires an Android build of Yummy.');

@@ -1,14 +1,20 @@
 import { useSettings } from '@/contexts/SettingsContext';
 import { CatalogMatchCriteria, parseMatchYear } from '@/utils/catalogMatch';
 import { desktopAdapter } from '@/utils/desktopNetwork';
+import {
+  BUILTIN_TMDB_API_KEYS,
+  getOrderedTmdbKeys,
+  runWithTmdbKeyFallback,
+} from '@/utils/tmdbKeys';
 import { isTauri } from '@tauri-apps/api/core';
-import axios from 'axios';
+import axios, { isAxiosError, isCancel } from 'axios';
+import { useCallback } from 'react';
 
 const api = axios.create();
 const desktop = desktopAdapter('tmdb_request');
-import { useCallback } from 'react';
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
+let preferredBuiltInKeyIndex = 0;
 
 export interface Movie {
   id: number;
@@ -99,25 +105,51 @@ const getAxiosConfig = (tmdbApiKey: string, params?: Record<string, unknown>) =>
   };
 };
 
+const requestTmdb = <T = any>(
+  userKey: string,
+  url: string,
+  params?: Record<string, unknown>,
+  signal?: AbortSignal
+) => {
+  const custom = userKey.trim();
+  const keys = getOrderedTmdbKeys(custom, BUILTIN_TMDB_API_KEYS, preferredBuiltInKeyIndex);
+  return runWithTmdbKeyFallback(
+    keys,
+    (key) => api.get<T>(url, { ...getAxiosConfig(key, params), signal }),
+    {
+      signal,
+      getStatus: (error) => (isAxiosError(error) ? error.response?.status : undefined),
+      isCanceled: (error) => isCancel(error),
+      onKeySucceeded: (key) => {
+        if (!custom) {
+          const idx = BUILTIN_TMDB_API_KEYS.indexOf(key);
+          if (idx >= 0) preferredBuiltInKeyIndex = idx;
+        }
+      },
+    }
+  );
+};
+
 export function testTMDBConnection(key: string, signal: AbortSignal) {
-  return api.get(`${TMDB_BASE_URL}/trending/all/week`, { ...getAxiosConfig(key), signal });
+  return requestTmdb(key, `${TMDB_BASE_URL}/trending/all/week`, undefined, signal);
 }
 
 export const useTMDB = () => {
-  const { tmdbApiKey } = useSettings();
+  const { tmdbApiKey: userTmdbApiKey } = useSettings();
+  const tmdbApiKey = userTmdbApiKey.trim() || BUILTIN_TMDB_API_KEYS[0] || '';
 
   const fetchTrending = useCallback(async (): Promise<Movie[]> => {
     if (!tmdbApiKey) return [];
     try {
-      const response = await api.get(
-        `${TMDB_BASE_URL}/trending/all/week`,
-        getAxiosConfig(tmdbApiKey)
+      const response = await requestTmdb(
+        userTmdbApiKey,
+        `${TMDB_BASE_URL}/trending/all/week`
       );
       return response.data.results || [];
     } catch {
       return [];
     }
-  }, [tmdbApiKey]);
+  }, [tmdbApiKey, userTmdbApiKey]);
 
   const fetchPopular = useCallback(
     async (type: 'movie' | 'tv' = 'movie', providerId?: number): Promise<Movie[]> => {
@@ -134,51 +166,52 @@ export const useTMDB = () => {
           params.with_watch_monetization_types = 'flatrate|free|ads|rent|buy';
         }
 
-        const response = await api.get(endpoint, getAxiosConfig(tmdbApiKey, params));
+        const response = await requestTmdb(userTmdbApiKey, endpoint, params);
         return response.data.results || [];
       } catch {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchTopRated = useCallback(
     async (type: 'movie' | 'tv' = 'movie'): Promise<Movie[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/${type}/top_rated`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/${type}/top_rated`
         );
         return response.data.results || [];
       } catch {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchUpcoming = useCallback(async (): Promise<Movie[]> => {
     if (!tmdbApiKey) return [];
     try {
-      const response = await api.get(
-        `${TMDB_BASE_URL}/movie/upcoming`,
-        getAxiosConfig(tmdbApiKey)
+      const response = await requestTmdb(
+        userTmdbApiKey,
+        `${TMDB_BASE_URL}/movie/upcoming`
       );
       return response.data.results || [];
     } catch {
       return [];
     }
-  }, [tmdbApiKey]);
+  }, [tmdbApiKey, userTmdbApiKey]);
 
   const searchContent = useCallback(
     async (query: string): Promise<Movie[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await api.get(
+        const response = await requestTmdb(
+          userTmdbApiKey,
           `${TMDB_BASE_URL}/search/multi`,
-          getAxiosConfig(tmdbApiKey, { query })
+          { query }
         );
         return (response.data.results || []).filter(
           (item: Movie) => item.media_type === 'movie' || item.media_type === 'tv'
@@ -187,39 +220,39 @@ export const useTMDB = () => {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchDetails = useCallback(
     async (id: number, type: 'movie' | 'tv'): Promise<Movie | null> => {
       if (!tmdbApiKey) return null;
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/${type}/${id}`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/${type}/${id}`
         );
         return response.data;
       } catch {
         return null;
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchCredits = useCallback(
     async (id: number, type: 'movie' | 'tv'): Promise<CastMember[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/${type}/${id}/credits`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/${type}/${id}/credits`
         );
         return response.data.cast || [];
       } catch {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   /**
@@ -237,12 +270,8 @@ export const useTMDB = () => {
       const criteria: CatalogMatchCriteria = { year: null };
 
       const [detailsResult, creditsResult] = await Promise.all([
-        api
-          .get(`${TMDB_BASE_URL}/${type}/${id}`, getAxiosConfig(tmdbApiKey))
-          .catch(() => null),
-        api
-          .get(`${TMDB_BASE_URL}/${type}/${id}/credits`, getAxiosConfig(tmdbApiKey))
-          .catch(() => null),
+        requestTmdb(userTmdbApiKey, `${TMDB_BASE_URL}/${type}/${id}`).catch(() => null),
+        requestTmdb(userTmdbApiKey, `${TMDB_BASE_URL}/${type}/${id}/credits`).catch(() => null),
       ]);
 
       const details = detailsResult?.data;
@@ -280,71 +309,71 @@ export const useTMDB = () => {
 
       return criteria;
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchRecommendations = useCallback(
     async (id: number, type: 'movie' | 'tv'): Promise<Movie[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/${type}/${id}/recommendations`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/${type}/${id}/recommendations`
         );
         return response.data.results || [];
       } catch {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchPersonDetails = useCallback(
     async (id: number): Promise<PersonDetails | null> => {
       if (!tmdbApiKey) return null;
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/person/${id}`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/person/${id}`
         );
         return response.data;
       } catch {
         return null;
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchPersonCredits = useCallback(
     async (id: number): Promise<PersonCredit[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/person/${id}/combined_credits`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/person/${id}/combined_credits`
         );
         return (response.data.cast || []).slice(0, 20);
       } catch {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   const fetchSeasonDetails = useCallback(
     async (tvId: number, seasonNumber: number): Promise<Episode[]> => {
       if (!tmdbApiKey) return [];
       try {
-        const response = await api.get(
-          `${TMDB_BASE_URL}/tv/${tvId}/season/${seasonNumber}`,
-          getAxiosConfig(tmdbApiKey)
+        const response = await requestTmdb(
+          userTmdbApiKey,
+          `${TMDB_BASE_URL}/tv/${tvId}/season/${seasonNumber}`
         );
         return response.data.episodes || [];
       } catch {
         return [];
       }
     },
-    [tmdbApiKey]
+    [tmdbApiKey, userTmdbApiKey]
   );
 
   return {
